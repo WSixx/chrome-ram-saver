@@ -15,7 +15,7 @@
     "lint": "eslint ."
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
     "jest": "^30.5.2"
