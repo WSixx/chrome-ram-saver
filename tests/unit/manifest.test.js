@@ -42,7 +42,7 @@ describe('manifest.json — basic structure', () => {
 // Required permissions
 // ---------------------------------------------------------------------------
 describe('manifest.json — required permissions', () => {
-  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus'])(
+  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus', 'system.memory'])(
     'has %s permission',
     (perm) => {
       expect(manifest.permissions).toContain(perm);

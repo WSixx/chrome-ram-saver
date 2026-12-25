@@ -23,10 +23,32 @@
       </label>
     </header>
 
-    <!-- Status badge -->
-    <div class="status-badge">
-      <span class="status-dot" id="status-dot"></span>
-      <span class="status-text" id="status-text"></span>
+    <!-- Status badge + Snooze controls -->
+    <div class="status-row">
+      <div class="status-badge">
+        <span class="status-dot" id="status-dot"></span>
+        <span class="status-text" id="status-text"></span>
+      </div>
+      <div class="snooze-controls" id="snooze-controls">
+        <select
+          id="snooze-select"
+          class="snooze-select"
+          data-i18n-title="snoozeTitle"
+          aria-label="Pause auto-suspend"
+        >
+          <option value="" data-i18n="snoozePlaceholder">⏸ Pause…</option>
+          <option value="30" data-i18n="snooze30">30 min</option>
+          <option value="60" data-i18n="snooze60">1 hour</option>
+          <option value="120" data-i18n="snooze120">2 hours</option>
+          <option value="240" data-i18n="snooze240">4 hours</option>
+        </select>
+        <button
+          type="button"
+          class="btn-resume hidden"
+          id="btn-resume"
+          data-i18n="resumeBtn"
+        >Resume</button>
+      </div>
     </div>
 
     <!-- Stats cards -->
@@ -43,6 +65,24 @@
       </div>
     </div>
 
+    <!-- System RAM live bar -->
+    <div class="sys-ram-card hidden" id="sys-ram-card">
+      <div class="sys-ram-header">
+        <span class="sys-ram-label" data-i18n="systemRamLabel">System RAM</span>
+        <span class="sys-ram-value" id="sys-ram-value">—</span>
+      </div>
+      <div
+        class="sys-ram-bar-track"
+        id="sys-ram-progressbar"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      >
+        <div class="sys-ram-bar-fill" id="sys-ram-bar-fill"></div>
+      </div>
+    </div>
+
     <!-- Quick timer -->
     <div class="quick-timer">
       <span class="timer-label" data-i18n="timerLabel">Suspend after</span>
@@ -53,6 +93,10 @@
         <option value="15" data-i18n="timer15">15 minutes</option>
         <option value="30" data-i18n="timer30" selected>30 minutes</option>
         <option value="60" data-i18n="timer60">1 hour</option>
+        <option value="120" data-i18n="timer120">2 hours</option>
+        <option value="240" data-i18n="timer240">4 hours</option>
+        <option value="480" data-i18n="timer480">8 hours</option>
+        <option value="720" data-i18n="timer720">12 hours</option>
       </select>
     </div>
 
@@ -112,18 +156,37 @@
       </div>
 
       <div class="tabs-manager-body" id="tabs-manager-body">
-        <div class="tab-search-box">
-          <span class="tab-search-icon">🔍</span>
-          <input
-            type="text"
-            id="tab-search-input"
-            class="tab-search-input"
-            data-i18n-placeholder="searchTabsPlaceholder"
-            placeholder="Search tabs…"
-            autocomplete="off"
-            spellcheck="false"
-          />
+        <div class="tabs-toolbar">
+          <div class="tab-search-box">
+            <span class="tab-search-icon">🔍</span>
+            <input
+              type="text"
+              id="tab-search-input"
+              class="tab-search-input"
+              data-i18n-placeholder="searchTabsPlaceholder"
+              placeholder="Search tabs…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <button
+            type="button"
+            class="btn-wake-all hidden"
+            id="btn-wake-all"
+            data-i18n-title="wakeAllTitle"
+          >
+            <span>🔄</span>
+            <span data-i18n="wakeAllBtn">Wake all</span>
+          </button>
         </div>
+
+        <div class="tab-filter-pills" id="tab-filter-pills" role="group">
+          <button type="button" class="filter-pill active" data-filter="all" data-i18n="filterAll">All</button>
+          <button type="button" class="filter-pill" data-filter="loaded" data-i18n="filterLoaded">Active</button>
+          <button type="button" class="filter-pill" data-filter="suspended" data-i18n="filterSuspended">Suspended</button>
+          <button type="button" class="filter-pill" data-filter="immune" data-i18n="filterImmune">Immune</button>
+        </div>
+
         <div class="tabs-list" id="tabs-list"></div>
         <div class="tabs-empty hidden" id="tabs-empty" data-i18n="noTabsFound">
           No tabs found

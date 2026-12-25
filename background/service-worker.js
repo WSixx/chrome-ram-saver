@@ -7,13 +7,21 @@ importScripts('../utils/shared.js');
 
 const {
   ALARM_NAME,
+  PAUSE_ALARM_NAME,
   RAM_PER_TAB_MB,
   MIN_ALARM_DELAY_MS,
   DIRTY_FORM_COOLDOWN_MS,
+  ACTIVE_MEDIA_COOLDOWN_MS,
+  MEMORY_RECHECK_DELAY_MS,
   DEFAULT_SETTINGS,
   extractHostname,
+  normalizeDomain,
   isSystemUrl,
+  isPaused,
+  isMemoryAboveThreshold,
+  getLocalDateKey,
   compileWhitelist,
+  findMatchingDomain,
   isTabEligible,
   computeNextCheckDelayMs
 } = globalThis.RamSaverUtils;
@@ -25,6 +33,7 @@ const BADGE_DEBOUNCE_MS = 150;
 const SESSION_REMOVE_DEBOUNCE_MS = 50;
 const ALARM_RESCHEDULE_DEBOUNCE_MS = 400;
 const BADGE_BG_COLOR = '#2563EB';
+const BADGE_PAUSED_BG_COLOR = '#D97706';
 
 const SUSPENDED_ICON_16_URL = chrome.runtime.getURL('icons/suspended16.png');
 const SUSPENDED_ICON_32_URL = chrome.runtime.getURL('icons/suspended32.png');
@@ -38,10 +47,14 @@ let compiledWhitelist = null;
 let settingsLoadPromise = null;
 let settingsVersion = 0;
 
+// In-memory Snooze timestamp cache (chrome.storage.local -> pausedUntil)
+let cachedPausedUntil = null;
+let pauseLoadPromise = null;
+
 // Badge debounce & deduplication state
 let badgeTimer = null;
 let lastBadgeText = null;
-let badgeColorInitialized = false;
+let lastBadgeColor = null;
 
 // Alarm reschedule debounce (for bursty immunity changes)
 let alarmRescheduleTimer = null;
@@ -53,6 +66,8 @@ let statsWriteChain = Promise.resolve();
 const pendingFaviconAcks = new Map();
 // Cooldown cache for tabs with unsaved forms: tabId -> expiresAtMs
 const dirtyFormCache = new Map();
+// Cooldown cache for tabs with PiP / active WebRTC media streams: tabId -> expiresAtMs
+const activeMediaCache = new Map();
 // In-flight tab discards to prevent duplicate concurrent operations
 const discardingTabIds = new Set();
 // Last active tab per window so inactivity starts when leaving a tab
@@ -62,7 +77,7 @@ const pendingSessionRemovals = new Set();
 let sessionRemovalTimer = null;
 
 // ---------------------------------------------------------------------------
-// Settings cache (zero IPC while Service Worker is warm)
+// Settings & local state caches (zero IPC while Service Worker is warm)
 // ---------------------------------------------------------------------------
 async function getSettings() {
   if (cachedSettings) return cachedSettings;
@@ -84,6 +99,40 @@ async function getSettings() {
       });
   }
   return settingsLoadPromise;
+}
+
+async function getPausedUntil() {
+  if (cachedPausedUntil !== null) return cachedPausedUntil;
+  if (!pauseLoadPromise) {
+    pauseLoadPromise = chrome.storage.local
+      .get('pausedUntil')
+      .then(({ pausedUntil = 0 }) => {
+        const normalized = typeof pausedUntil === 'number' && Number.isFinite(pausedUntil)
+          ? pausedUntil
+          : 0;
+        cachedPausedUntil = normalized;
+        pauseLoadPromise = null;
+        return normalized;
+      })
+      .catch(() => {
+        pauseLoadPromise = null;
+        return 0;
+      });
+  }
+  return pauseLoadPromise;
+}
+
+function isNavigatorOffline() {
+  return typeof self !== 'undefined' && Boolean(self.navigator) && self.navigator.onLine === false;
+}
+
+async function getSystemMemoryInfo() {
+  try {
+    if (!chrome.system?.memory?.getInfo) return null;
+    return await chrome.system.memory.getInfo();
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -145,16 +194,21 @@ async function pruneOrphanedSessionKeys() {
   }
 }
 
-function pruneExpiredDirtyForms(nowMs) {
+function pruneExpiredCooldowns(nowMs) {
   for (const [tabId, expiresAt] of dirtyFormCache.entries()) {
     if (expiresAt <= nowMs) {
       dirtyFormCache.delete(tabId);
     }
   }
+  for (const [tabId, expiresAt] of activeMediaCache.entries()) {
+    if (expiresAt <= nowMs) {
+      activeMediaCache.delete(tabId);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Single-injection preparation (form detection + 💤 title + grayscale favicon)
+// Single-injection preparation (form + media/PiP detection + 💤 title + favicon)
 // and tab discard
 // ---------------------------------------------------------------------------
 function resolveFaviconAck(tabId, acknowledged) {
@@ -177,27 +231,43 @@ function createFaviconAckWaiter(tabId) {
 }
 
 /**
- * Checks unsaved forms (optional), applies visual suspended indicators in a single
- * MAIN-world injection, waits for Chrome's favicon acknowledgment when applicable,
- * and discards the tab.
+ * Checks unsaved forms & active media/PiP (optional), applies visual suspended
+ * indicators in a single MAIN-world injection, waits for Chrome's favicon
+ * acknowledgment when applicable, and discards the tab.
  *
  * @param {chrome.tabs.Tab} tab
  * @param {object} settings
  * @param {boolean} [checkForms=false]
- * @param {boolean} [bypassDirtyCache=false]
- * @returns {Promise<{ discarded: boolean, dirtyForm: boolean }>}
+ * @param {boolean} [bypassCooldowns=false]
+ * @param {boolean} [checkMedia=checkForms]
+ * @returns {Promise<{ discarded: boolean, dirtyForm: boolean, activeMedia: boolean }>}
  */
-async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDirtyCache = false) {
+async function prepareAndDiscardTab(
+  tab,
+  settings,
+  checkForms = false,
+  bypassCooldowns = false,
+  checkMedia = checkForms
+) {
   const tabId = tab?.id;
   if (!tabId || discardingTabIds.has(tabId)) {
-    return { discarded: false, dirtyForm: false };
+    return { discarded: false, dirtyForm: false, activeMedia: false };
   }
 
+  const now = Date.now();
   const shouldCheckForms = Boolean(checkForms && settings.noSuspendForms);
-  if (shouldCheckForms && !bypassDirtyCache) {
+  const shouldCheckMedia = Boolean(checkMedia && settings.noSuspendMedia);
+
+  if (shouldCheckForms && !bypassCooldowns) {
     const dirtyUntil = dirtyFormCache.get(tabId);
-    if (dirtyUntil !== undefined && dirtyUntil > Date.now()) {
-      return { discarded: false, dirtyForm: true };
+    if (dirtyUntil !== undefined && dirtyUntil > now) {
+      return { discarded: false, dirtyForm: true, activeMedia: false };
+    }
+  }
+  if (shouldCheckMedia && !bypassCooldowns) {
+    const mediaUntil = activeMediaCache.get(tabId);
+    if (mediaUntil !== undefined && mediaUntil > now) {
+      return { discarded: false, dirtyForm: false, activeMedia: true };
     }
   }
 
@@ -221,12 +291,13 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
         world: 'MAIN',
         args: [
           shouldCheckForms,
+          shouldCheckMedia,
           Boolean(settings.markSuspendedTitle),
           alreadyHasSuspendedIcon,
           SUSPENDED_ICON_16_URL,
           SUSPENDED_ICON_32_URL
         ],
-        func: (detectForms, markTitle, skipFavicon, iconUrl, icon32Url) => {
+        func: (detectForms, detectMedia, markTitle, skipFavicon, iconUrl, icon32Url) => {
           if (detectForms) {
             const inputs = document.querySelectorAll(
               'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea'
@@ -237,7 +308,7 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
                 input.value &&
                 input.value.trim().length > 0
               ) {
-                return { aborted: true, faviconChanged: false };
+                return { aborted: true, reason: 'form', faviconChanged: false };
               }
             }
             const editables = document.querySelectorAll('[contenteditable="true"]');
@@ -249,7 +320,27 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
                 el.innerText &&
                 el.innerText.trim().length > 0
               ) {
-                return { aborted: true, faviconChanged: false };
+                return { aborted: true, reason: 'form', faviconChanged: false };
+              }
+            }
+          }
+
+          if (detectMedia) {
+            if (document.pictureInPictureElement) {
+              return { aborted: true, reason: 'media', faviconChanged: false };
+            }
+            const mediaElements = document.querySelectorAll('video, audio');
+            for (const m of mediaElements) {
+              if (m.srcObject && typeof m.srcObject.getTracks === 'function') {
+                const tracks = m.srcObject.getTracks();
+                for (let i = 0; i < tracks.length; i++) {
+                  if (tracks[i].readyState === 'live') {
+                    return { aborted: true, reason: 'media', faviconChanged: false };
+                  }
+                }
+              }
+              if (!m.paused && !m.ended && m.readyState > 2 && !m.loop) {
+                return { aborted: true, reason: 'media', faviconChanged: false };
               }
             }
           }
@@ -279,7 +370,7 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
             faviconChanged = true;
           }
 
-          return { aborted: false, faviconChanged };
+          return { aborted: false, reason: null, faviconChanged };
         }
       });
       scriptResult = results?.[0]?.result ?? null;
@@ -290,8 +381,12 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
 
     if (scriptResult?.aborted) {
       resolveFaviconAck(tabId, false);
+      if (scriptResult.reason === 'media') {
+        activeMediaCache.set(tabId, Date.now() + ACTIVE_MEDIA_COOLDOWN_MS);
+        return { discarded: false, dirtyForm: false, activeMedia: true };
+      }
       dirtyFormCache.set(tabId, Date.now() + DIRTY_FORM_COOLDOWN_MS);
-      return { discarded: false, dirtyForm: true };
+      return { discarded: false, dirtyForm: true, activeMedia: false };
     }
 
     if (faviconAcknowledged) {
@@ -305,9 +400,10 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
     try {
       await chrome.tabs.discard(tabId);
       dirtyFormCache.delete(tabId);
-      return { discarded: true, dirtyForm: false };
+      activeMediaCache.delete(tabId);
+      return { discarded: true, dirtyForm: false, activeMedia: false };
     } catch {
-      return { discarded: false, dirtyForm: false };
+      return { discarded: false, dirtyForm: false, activeMedia: false };
     }
   } finally {
     resolveFaviconAck(tabId, false);
@@ -319,7 +415,13 @@ async function prepareAndDiscardTab(tab, settings, checkForms = false, bypassDir
  * Discards eligible tabs using a bounded concurrency worker pool (avoids
  * head-of-line blocking when a single slow tab hits the favicon ack timeout).
  */
-async function suspendTabsWithPool(tabs, settings, checkForms = false, bypassDirtyCache = false) {
+async function suspendTabsWithPool(
+  tabs,
+  settings,
+  checkForms = false,
+  bypassCooldowns = false,
+  checkMedia = checkForms
+) {
   if (!tabs.length) {
     return { suspended: 0, discardedIds: new Set() };
   }
@@ -332,7 +434,13 @@ async function suspendTabsWithPool(tabs, settings, checkForms = false, bypassDir
   async function worker() {
     while (nextIndex < tabs.length) {
       const tab = tabs[nextIndex++];
-      const result = await prepareAndDiscardTab(tab, settings, checkForms, bypassDirtyCache);
+      const result = await prepareAndDiscardTab(
+        tab,
+        settings,
+        checkForms,
+        bypassCooldowns,
+        checkMedia
+      );
       if (result.discarded) {
         suspended++;
         discardedIds.add(tab.id);
@@ -349,12 +457,54 @@ async function suspendTabsWithPool(tabs, settings, checkForms = false, bypassDir
   return { suspended, discardedIds };
 }
 
-function incrementTotalSuspended(count) {
+function recordSuspensions(count, source = 'auto') {
   if (count <= 0) return Promise.resolve();
   statsWriteChain = statsWriteChain
     .then(async () => {
-      const { totalSuspended = 0 } = await chrome.storage.local.get('totalSuspended');
-      await chrome.storage.local.set({ totalSuspended: totalSuspended + count });
+      const today = getLocalDateKey();
+      const [stored, discardedTabs] = await Promise.all([
+        chrome.storage.local.get([
+          'totalSuspended',
+          'autoSuspendedTotal',
+          'manualSuspendedTotal',
+          'dailyStats',
+          'peakSuspendedTabs'
+        ]),
+        chrome.tabs.query({ discarded: true }).catch(() => [])
+      ]);
+
+      const totalSuspended = (stored.totalSuspended || 0) + count;
+      const autoSuspendedTotal = (stored.autoSuspendedTotal || 0) + (source === 'auto' ? count : 0);
+      const manualSuspendedTotal = (stored.manualSuspendedTotal || 0) + (source === 'manual' ? count : 0);
+      const prevDaily = stored.dailyStats && stored.dailyStats.date === today
+        ? stored.dailyStats.count || 0
+        : 0;
+      const dailyStats = { date: today, count: prevDaily + count };
+      const peakSuspendedTabs = Math.max(
+        stored.peakSuspendedTabs || 0,
+        discardedTabs.length
+      );
+
+      await chrome.storage.local.set({
+        totalSuspended,
+        autoSuspendedTotal,
+        manualSuspendedTotal,
+        dailyStats,
+        peakSuspendedTabs
+      });
+    })
+    .catch(() => {});
+  return statsWriteChain;
+}
+
+function updatePeakSuspendedTabs(currentDiscarded) {
+  if (!currentDiscarded || currentDiscarded <= 0) return Promise.resolve();
+  statsWriteChain = statsWriteChain
+    .then(async () => {
+      const { peakSuspendedTabs = 0 } = await chrome.storage.local.get('peakSuspendedTabs');
+      if (currentDiscarded > peakSuspendedTabs) {
+        await chrome.storage.local.set({ peakSuspendedTabs: currentDiscarded });
+      }
     })
     .catch(() => {});
   return statsWriteChain;
@@ -364,7 +514,11 @@ function incrementTotalSuspended(count) {
 // Badge management (debounced + deduplicated)
 // ---------------------------------------------------------------------------
 function scheduleBadgeUpdate() {
-  if (cachedSettings && !cachedSettings.showBadge && lastBadgeText === '') {
+  if (
+    cachedSettings &&
+    !cachedSettings.showBadge &&
+    lastBadgeText === ''
+  ) {
     return;
   }
   if (badgeTimer !== null) return;
@@ -380,7 +534,11 @@ async function updateBadge() {
     badgeTimer = null;
   }
   try {
-    const settings = await getSettings();
+    const [settings, pausedUntil] = await Promise.all([
+      getSettings(),
+      getPausedUntil()
+    ]);
+
     if (!settings.showBadge) {
       if (lastBadgeText !== '') {
         await chrome.action.setBadgeText({ text: '' });
@@ -388,16 +546,26 @@ async function updateBadge() {
       }
       return;
     }
+
+    const paused = isPaused(pausedUntil, Date.now());
     const discardedTabs = await chrome.tabs.query({ discarded: true });
     const count = discardedTabs.length;
-    const text = count > 0 ? (count > 99 ? '99+' : String(count)) : '';
+    if (count > 0) {
+      updatePeakSuspendedTabs(count);
+    }
+
+    const text = paused
+      ? '⏸'
+      : (count > 0 ? (count > 99 ? '99+' : String(count)) : '');
+    const color = paused ? BADGE_PAUSED_BG_COLOR : BADGE_BG_COLOR;
+
     if (text !== lastBadgeText) {
       await chrome.action.setBadgeText({ text });
       lastBadgeText = text;
     }
-    if (text && !badgeColorInitialized) {
-      await chrome.action.setBadgeBackgroundColor({ color: BADGE_BG_COLOR });
-      badgeColorInitialized = true;
+    if (text && color !== lastBadgeColor) {
+      await chrome.action.setBadgeBackgroundColor({ color });
+      lastBadgeColor = color;
     }
   } catch {
     // Ignore transient badge update errors
@@ -405,8 +573,17 @@ async function updateBadge() {
 }
 
 // ---------------------------------------------------------------------------
-// Adaptive alarm management (allows MV3 Service Worker to sleep when idle)
+// Adaptive alarm & Snooze resume alarm management
 // ---------------------------------------------------------------------------
+async function syncPauseAlarm(pausedUntil) {
+  const now = Date.now();
+  if (isPaused(pausedUntil, now)) {
+    await chrome.alarms.create(PAUSE_ALARM_NAME, { when: pausedUntil });
+  } else {
+    await chrome.alarms.clear(PAUSE_ALARM_NAME);
+  }
+}
+
 async function scheduleAlarmDelay(delayMs) {
   if (delayMs === null || delayMs === undefined) {
     await chrome.alarms.clear(ALARM_NAME);
@@ -432,14 +609,25 @@ async function setupAlarm() {
     alarmRescheduleTimer = null;
   }
 
-  const settings = await getSettings();
+  const [settings, pausedUntil] = await Promise.all([
+    getSettings(),
+    getPausedUntil()
+  ]);
+
+  await syncPauseAlarm(pausedUntil);
+
   if (!settings.enabled) {
     await chrome.alarms.clear(ALARM_NAME);
     return;
   }
 
   const now = Date.now();
-  pruneExpiredDirtyForms(now);
+  pruneExpiredCooldowns(now);
+
+  if (isPaused(pausedUntil, now)) {
+    await scheduleAlarmDelay(pausedUntil - now);
+    return;
+  }
 
   const tabs = await chrome.tabs.query({ discarded: false });
   const keys = [];
@@ -455,7 +643,9 @@ async function setupAlarm() {
     sessionData,
     now,
     dirtyFormCache,
-    compiledWhitelist
+    compiledWhitelist,
+    MIN_ALARM_DELAY_MS,
+    { pausedUntil, activeMediaMap: activeMediaCache }
   );
   await scheduleAlarmDelay(delayMs);
 }
@@ -509,8 +699,8 @@ chrome.runtime.onStartup.addListener(async () => {
     isTabEligible(tab, settings, now, now, true, false, false, compiledWhitelist).eligible
   );
 
-  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, false, false);
-  await incrementTotalSuspended(suspended);
+  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, false, false, false);
+  await recordSuspensions(suspended, 'auto');
   await Promise.all([setupAlarm(), updateBadge()]);
 });
 
@@ -520,6 +710,7 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   const now = Date.now();
   dirtyFormCache.delete(tabId);
+  activeMediaCache.delete(tabId);
 
   let prevTabId = activeTabByWindow.get(windowId);
   if (prevTabId === undefined) {
@@ -550,6 +741,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
   if (changeInfo.status === 'complete') {
     dirtyFormCache.delete(tabId);
+    activeMediaCache.delete(tabId);
     chrome.storage.session.set({ [`tab_${tabId}`]: Date.now() }).catch(() => {});
     scheduleBadgeUpdate();
   } else if (changeInfo.discarded !== undefined) {
@@ -568,9 +760,13 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   const now = Date.now();
   const sessionWrite = chrome.storage.session.set({ [`tab_${tab.id}`]: now });
 
-  const settings = await getSettings();
+  const [settings, pausedUntil] = await Promise.all([
+    getSettings(),
+    getPausedUntil()
+  ]);
   await sessionWrite;
-  if (!settings.enabled || !settings.activeTabLimit) return;
+  if (!settings.enabled || !settings.activeTabLimit || isPaused(pausedUntil, now)) return;
+  if (settings.noSuspendOffline && isNavigatorOffline()) return;
 
   const activeTabs = await chrome.tabs.query({ discarded: false });
   if (activeTabs.length <= settings.activeTabLimitCount) return;
@@ -604,9 +800,9 @@ chrome.tabs.onCreated.addListener(async (tab) => {
     });
 
   for (const candidate of candidates) {
-    const { discarded } = await prepareAndDiscardTab(candidate, settings, true, false);
+    const { discarded } = await prepareAndDiscardTab(candidate, settings, true, false, true);
     if (discarded) {
-      await incrementTotalSuspended(1);
+      await recordSuspensions(1, 'auto');
       scheduleBadgeUpdate();
       break;
     }
@@ -616,6 +812,7 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   resolveFaviconAck(tabId, false);
   dirtyFormCache.delete(tabId);
+  activeMediaCache.delete(tabId);
   if (removeInfo && activeTabByWindow.get(removeInfo.windowId) === tabId) {
     activeTabByWindow.delete(removeInfo.windowId);
   }
@@ -626,6 +823,7 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
   resolveFaviconAck(removedTabId, false);
   dirtyFormCache.delete(removedTabId);
+  activeMediaCache.delete(removedTabId);
 
   try {
     const oldTabKey = `tab_${removedTabId}`;
@@ -668,14 +866,18 @@ chrome.windows.onRemoved.addListener((windowId) => {
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) return;
 
-  const settings = cachedSettings || (await getSettings());
-  if (!settings.suspendOnMinimize || !settings.enabled) return;
+  const [settings, pausedUntil] = await Promise.all([
+    cachedSettings ? Promise.resolve(cachedSettings) : getSettings(),
+    getPausedUntil()
+  ]);
+  if (!settings.suspendOnMinimize || !settings.enabled || isPaused(pausedUntil, Date.now())) return;
+  if (settings.noSuspendOffline && isNavigatorOffline()) return;
 
   try {
     const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
     const allMinimized = windows.length > 0 && windows.every((w) => w.state === 'minimized');
     if (allMinimized) {
-      await suspendInactiveTabs(true);
+      await suspendInactiveTabs(true, 'auto');
     }
   } catch {
     // Ignore transient window query errors
@@ -683,9 +885,19 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 
 // ---------------------------------------------------------------------------
-// Storage change listener (sync cache, alarm, badge, context menus)
+// Storage change listener (sync cache, local pause state, alarm, badge, menus)
 // ---------------------------------------------------------------------------
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') {
+    if (changes.pausedUntil) {
+      const val = changes.pausedUntil.newValue;
+      cachedPausedUntil = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+      setupAlarm().catch(() => {});
+      updateBadge();
+    }
+    return;
+  }
+
   if (area !== 'sync') return;
 
   settingsVersion++;
@@ -712,7 +924,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     changes.noSuspendAudio ||
     changes.noSuspendPinned ||
     changes.noSuspendForms ||
-    changes.noSuspendGrouped
+    changes.noSuspendGrouped ||
+    changes.noSuspendOffline ||
+    changes.noSuspendMedia ||
+    changes.memoryThresholdEnabled ||
+    changes.memoryThresholdPercent
   ) {
     setupAlarm().catch(() => {});
   }
@@ -723,19 +939,45 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // ---------------------------------------------------------------------------
 // Core: Suspend eligible inactive tabs
 // ---------------------------------------------------------------------------
-async function suspendInactiveTabs(forceAll = false) {
+async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual' : 'auto') {
   if (isSuspending) return { suspended: 0 };
   isSuspending = true;
 
   try {
-    const settings = await getSettings();
-    if (!settings.enabled && !forceAll) {
-      await scheduleAlarmDelay(null);
-      return { suspended: 0 };
-    }
+    const [settings, pausedUntil] = await Promise.all([
+      getSettings(),
+      getPausedUntil()
+    ]);
 
     const now = Date.now();
-    pruneExpiredDirtyForms(now);
+
+    if (!forceAll) {
+      if (!settings.enabled) {
+        await scheduleAlarmDelay(null);
+        return { suspended: 0, reason: 'disabled' };
+      }
+
+      if (isPaused(pausedUntil, now)) {
+        await syncPauseAlarm(pausedUntil);
+        await scheduleAlarmDelay(pausedUntil - now);
+        return { suspended: 0, reason: 'paused' };
+      }
+
+      if (settings.noSuspendOffline && isNavigatorOffline()) {
+        await scheduleAlarmDelay(MEMORY_RECHECK_DELAY_MS);
+        return { suspended: 0, reason: 'offline' };
+      }
+
+      if (settings.memoryThresholdEnabled) {
+        const memInfo = await getSystemMemoryInfo();
+        if (!isMemoryAboveThreshold(memInfo, settings)) {
+          await scheduleAlarmDelay(MEMORY_RECHECK_DELAY_MS);
+          return { suspended: 0, reason: 'memory_below_threshold' };
+        }
+      }
+    }
+
+    pruneExpiredCooldowns(now);
 
     const tabs = await chrome.tabs.query({ discarded: false });
     const keys = [];
@@ -783,11 +1025,12 @@ async function suspendInactiveTabs(forceAll = false) {
       eligibleTabs,
       settings,
       true,
-      forceAll
+      forceAll,
+      true
     );
 
     if (suspended > 0) {
-      await incrementTotalSuspended(suspended);
+      await recordSuspensions(suspended, source);
       await updateBadge();
     }
 
@@ -802,7 +1045,9 @@ async function suspendInactiveTabs(forceAll = false) {
       sessionData,
       Date.now(),
       dirtyFormCache,
-      compiledWhitelist
+      compiledWhitelist,
+      MIN_ALARM_DELAY_MS,
+      { pausedUntil, activeMediaMap: activeMediaCache }
     );
     await scheduleAlarmDelay(nextDelayMs);
 
@@ -820,8 +1065,17 @@ async function suspendInactiveTabs(forceAll = false) {
 // ---------------------------------------------------------------------------
 // Alarm handler
 // ---------------------------------------------------------------------------
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM_NAME) suspendInactiveTabs(false);
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === PAUSE_ALARM_NAME) {
+    cachedPausedUntil = 0;
+    await chrome.storage.local.set({ pausedUntil: 0 });
+    await updateBadge();
+    await suspendInactiveTabs(false, 'auto');
+    return;
+  }
+  if (alarm.name === ALARM_NAME) {
+    await suspendInactiveTabs(false, 'auto');
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -829,7 +1083,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // ---------------------------------------------------------------------------
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.action === 'suspendAll') {
-    suspendInactiveTabs(true)
+    suspendInactiveTabs(true, 'manual')
       .then(sendResponse)
       .catch((err) => sendResponse({ suspended: 0, error: err?.message }));
     return true;
@@ -842,6 +1096,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sessionSavedMB: 0,
         totalSuspended: 0,
         totalSavedMB: 0,
+        autoSuspendedTotal: 0,
+        manualSuspendedTotal: 0,
+        suspendedToday: 0,
+        peakSuspendedTabs: 0,
+        peakSavedMB: 0,
         error: err?.message
       }));
     return true;
@@ -859,6 +1118,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .catch((err) => sendResponse({ ok: false, error: err?.message }));
     return true;
   }
+  if (message.action === 'wakeWindowTabs') {
+    wakeSuspendedTabsInWindow(message.windowId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ woken: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'pauseAutoSuspend') {
+    const minutes = Math.max(1, Number(message.minutes) || 30);
+    const pausedUntil = Date.now() + minutes * 60 * 1000;
+    cachedPausedUntil = pausedUntil;
+    chrome.storage.local.set({ pausedUntil })
+      .then(() => Promise.all([syncPauseAlarm(pausedUntil), setupAlarm(), updateBadge()]))
+      .then(() => sendResponse({ ok: true, pausedUntil }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'resumeAutoSuspend') {
+    cachedPausedUntil = 0;
+    chrome.storage.local.set({ pausedUntil: 0 })
+      .then(() => Promise.all([syncPauseAlarm(0), setupAlarm(), updateBadge()]))
+      .then(() => sendResponse({ ok: true, pausedUntil: 0 }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
+    return true;
+  }
   return false;
 });
 
@@ -866,21 +1149,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Stats
 // ---------------------------------------------------------------------------
 async function getStats() {
-  const [discardedTabs, { totalSuspended = 0 }] = await Promise.all([
+  const today = getLocalDateKey();
+  const [discardedTabs, stored] = await Promise.all([
     chrome.tabs.query({ discarded: true }),
-    chrome.storage.local.get('totalSuspended')
+    chrome.storage.local.get([
+      'totalSuspended',
+      'autoSuspendedTotal',
+      'manualSuspendedTotal',
+      'dailyStats',
+      'peakSuspendedTabs'
+    ])
   ]);
   const discarded = discardedTabs.length;
+  const totalSuspended = stored.totalSuspended || 0;
+  const suspendedToday = stored.dailyStats && stored.dailyStats.date === today
+    ? (stored.dailyStats.count || 0)
+    : 0;
+  const peakSuspendedTabs = Math.max(stored.peakSuspendedTabs || 0, discarded);
+
   return {
     sessionSuspended: discarded,
     sessionSavedMB: discarded * RAM_PER_TAB_MB,
     totalSuspended,
-    totalSavedMB: totalSuspended * RAM_PER_TAB_MB
+    totalSavedMB: totalSuspended * RAM_PER_TAB_MB,
+    autoSuspendedTotal: stored.autoSuspendedTotal || 0,
+    manualSuspendedTotal: stored.manualSuspendedTotal || 0,
+    suspendedToday,
+    peakSuspendedTabs,
+    peakSavedMB: peakSuspendedTabs * RAM_PER_TAB_MB
   };
 }
 
 // ---------------------------------------------------------------------------
-// Manual Tab Suspension (Context Menu & Keyboard Shortcuts)
+// Manual Tab Suspension & Wake (Context Menu, Popup & Keyboard Shortcuts)
 // ---------------------------------------------------------------------------
 async function suspendSingleTab(tab) {
   if (!tab || !tab.id || tab.discarded || isSystemUrl(tab.url)) return;
@@ -898,9 +1199,9 @@ async function suspendSingleTab(tab) {
   }
 
   const settings = await getSettings();
-  const { discarded } = await prepareAndDiscardTab(tab, settings, false, true);
+  const { discarded } = await prepareAndDiscardTab(tab, settings, false, true, false);
   if (discarded) {
-    await incrementTotalSuspended(1);
+    await recordSuspensions(1, 'manual');
     await updateBadge();
   }
 }
@@ -920,21 +1221,55 @@ async function suspendOtherTabsInWindow(windowId, activeTabId) {
     return isTabEligible(tab, settings, now, now, true, isExempt, false, compiledWhitelist).eligible;
   });
 
-  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, true, true);
+  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, true, true, true);
   if (suspended > 0) {
-    await incrementTotalSuspended(suspended);
+    await recordSuspensions(suspended, 'manual');
     await updateBadge();
   }
 }
 
+async function wakeSuspendedTabsInWindow(windowId) {
+  const query = windowId !== undefined
+    ? { windowId, discarded: true }
+    : { currentWindow: true, discarded: true };
+  const discardedTabs = await chrome.tabs.query(query);
+  if (!discardedTabs.length) return { woken: 0 };
+
+  let woken = 0;
+  await Promise.all(
+    discardedTabs.map(async (tab) => {
+      try {
+        await chrome.tabs.reload(tab.id);
+        woken++;
+      } catch {
+        // Ignore tabs that closed concurrently
+      }
+    })
+  );
+
+  if (woken > 0) {
+    await updateBadge();
+  }
+  return { woken };
+}
+
 async function whitelistCurrentDomain(tab) {
   if (!tab?.url || isSystemUrl(tab.url)) return;
-  const hostname = extractHostname(tab.url);
+  const hostname = normalizeDomain(extractHostname(tab.url));
   if (!hostname) return;
+
+  await getSettings();
+  if (compiledWhitelist && findMatchingDomain(tab.url, compiledWhitelist)) {
+    return;
+  }
+
   const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
-  if (!whitelist.includes(hostname)) {
-    whitelist.push(hostname);
-    await chrome.storage.sync.set({ whitelist });
+  const alreadyCovered = whitelist.some((entry) => {
+    const normalized = normalizeDomain(entry);
+    return normalized && (hostname === normalized || hostname.endsWith(`.${normalized}`));
+  });
+  if (!alreadyCovered) {
+    await chrome.storage.sync.set({ whitelist: [...whitelist, hostname] });
   }
 }
 
@@ -987,6 +1322,13 @@ async function setupContextMenus() {
 
     chrome.contextMenus.create({
       parentId: 'ram-saver-root',
+      id: 'wake-window-tabs',
+      title: msg('menuWakeWindowTabs', 'Wake suspended tabs in this window'),
+      contexts: ['page', 'action']
+    });
+
+    chrome.contextMenus.create({
+      parentId: 'ram-saver-root',
       id: 'separator-1',
       type: 'separator',
       contexts: ['page', 'action']
@@ -1009,6 +1351,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await suspendSingleTab(targetTab);
   } else if (info.menuItemId === 'suspend-other-tabs') {
     await suspendOtherTabsInWindow(targetTab.windowId, targetTab.id);
+  } else if (info.menuItemId === 'wake-window-tabs') {
+    await wakeSuspendedTabsInWindow(targetTab.windowId);
   } else if (info.menuItemId === 'whitelist-domain') {
     await whitelistCurrentDomain(targetTab);
   }

@@ -229,7 +229,21 @@ a:focus-visible {
 /* Toggle                                                                      */
 /* -------------------------------------------------------------------------- */
 .toggle { position: relative; display: inline-block; cursor: pointer; flex-shrink: 0; }
-.toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
+.toggle input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.toggle input:focus-visible + .toggle-track {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
 
 .toggle-track {
   display: block;
@@ -326,6 +340,37 @@ a:focus-visible {
   margin-top: 8px;
 }
 
+.timer-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.preset-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.preset-chip.active {
+  background: linear-gradient(135deg, var(--teal), var(--blue));
+  border-color: transparent;
+  color: #fff;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Advanced section extras                                                     */
 /* -------------------------------------------------------------------------- */
@@ -371,6 +416,54 @@ a:focus-visible {
 }
 
 .number-input:focus { border-color: var(--teal); }
+
+.sys-ram-inline-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------------------- */
+/* System RAM Panel (Statistics)                                               */
+/* -------------------------------------------------------------------------- */
+.sys-ram-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sys-ram-panel.hidden { display: none; }
+
+.sys-ram-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sys-ram-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.sys-ram-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--teal), var(--blue));
+  transition: width 0.35s ease;
+}
+
+.sys-ram-fill.level-warn {
+  background: linear-gradient(90deg, #F59E0B, #F97316);
+}
+
+.sys-ram-fill.level-high {
+  background: linear-gradient(90deg, #EF4444, #DC2626);
+}
 
 /* -------------------------------------------------------------------------- */
 /* Select                                                                      */
@@ -560,6 +653,14 @@ a:focus-visible {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   text-align: center;
+}
+
+.stat-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+  min-height: 15px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* -------------------------------------------------------------------------- */

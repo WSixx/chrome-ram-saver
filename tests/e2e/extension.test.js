@@ -111,12 +111,48 @@ test.describe('Popup', () => {
     await expect(card).toBeVisible();
   });
 
-  test('timer select contains 2-minute option', async () => {
+  test('timer select contains 2-minute and extended 12-hour options', async () => {
     const select = popup.locator('#timer-select');
     await expect(select).toBeVisible();
 
-    const option = select.locator('option[value="2"]');
-    await expect(option).toHaveCount(1);
+    await expect(select.locator('option[value="2"]')).toHaveCount(1);
+    await expect(select.locator('option[value="120"]')).toHaveCount(1);
+    await expect(select.locator('option[value="720"]')).toHaveCount(1);
+  });
+
+  test('snooze pause and resume controls toggle paused state', async () => {
+    const toggle = popup.locator('#global-toggle');
+    if (!(await toggle.isChecked())) await toggle.click();
+
+    const snoozeSelect = popup.locator('#snooze-select');
+    const btnResume = popup.locator('#btn-resume');
+    await expect(snoozeSelect).toBeVisible();
+
+    await snoozeSelect.selectOption('30');
+    await expect(btnResume).toBeVisible();
+    await expect(popup.locator('#status-dot')).toHaveClass(/paused/);
+
+    await btnResume.click();
+    await expect(snoozeSelect).toBeVisible();
+    await expect(popup.locator('#status-dot')).toHaveClass(/active/);
+  });
+
+  test('system RAM card is rendered with usage percentage', async () => {
+    const ramCard = popup.locator('#sys-ram-card');
+    await expect(ramCard).toBeVisible();
+    await expect(popup.locator('#sys-ram-value')).toContainText('%');
+  });
+
+  test('window tabs manager renders status filter pills', async () => {
+    const filters = popup.locator('#tab-filter-pills .filter-pill');
+    await expect(filters).toHaveCount(4);
+
+    const suspendedPill = popup.locator('#tab-filter-pills .filter-pill[data-filter="suspended"]');
+    await suspendedPill.click();
+    await expect(suspendedPill).toHaveClass(/active/);
+
+    // Restore "All" filter
+    await popup.locator('#tab-filter-pills .filter-pill[data-filter="all"]').click();
   });
 
   test('timer select can be changed', async () => {
@@ -226,15 +262,18 @@ test.describe('Options Page', () => {
     await expect(options.locator('#opt-enable')).toBeVisible();
   });
 
-  test('inactivity timer slider is present with correct range', async () => {
+  test('inactivity timer slider is present with extended range and presets', async () => {
     const slider = options.locator('#opt-timer');
     await expect(slider).toBeVisible();
     await expect(slider).toHaveAttribute('min', '1');
-    await expect(slider).toHaveAttribute('max', '60');
+    await expect(slider).toHaveAttribute('max', '720');
     await expect(slider).toHaveAttribute('type', 'range');
+
+    const presets = options.locator('#timer-presets .preset-chip');
+    await expect(presets).toHaveCount(8);
   });
 
-  test('timer display updates when slider is moved', async () => {
+  test('timer display updates when slider is moved and preset is clicked', async () => {
     const slider = options.locator('#opt-timer');
     const display = options.locator('#timer-display');
 
@@ -242,6 +281,13 @@ test.describe('Options Page', () => {
     await slider.fill('10');
     await slider.dispatchEvent('input');
     await expect(display).toHaveText('10 min');
+
+    // Click 4h preset
+    await options.locator('#timer-presets .preset-chip[data-minutes="240"]').click();
+    await expect(display).toHaveText('4h');
+
+    // Restore default 30m
+    await options.locator('#timer-presets .preset-chip[data-minutes="30"]').click();
   });
 
   test('noSuspendAudio toggle is present', async () => {
@@ -250,6 +296,11 @@ test.describe('Options Page', () => {
 
   test('noSuspendPinned toggle is present', async () => {
     await expect(options.locator('#opt-no-pinned')).toBeVisible();
+  });
+
+  test('noSuspendOffline and noSuspendMedia toggles are present', async () => {
+    await expect(options.locator('#opt-no-offline')).toBeVisible();
+    await expect(options.locator('#opt-no-media')).toBeVisible();
   });
 
   test('suspendOnMinimize toggle is present', async () => {
@@ -264,11 +315,25 @@ test.describe('Options Page', () => {
   });
 
   // -- Advanced section --
-  test('Advanced section has all expected toggles', async () => {
+  test('Advanced section has all expected toggles including smart RAM threshold', async () => {
     await options.locator('.nav-item[data-section="advanced"]').click();
     await expect(options.locator('#opt-lazy')).toBeVisible();
     await expect(options.locator('#opt-tab-limit')).toBeVisible();
     await expect(options.locator('#opt-aggressive')).toBeVisible();
+    await expect(options.locator('#opt-mem-threshold')).toBeVisible();
+  });
+
+  test('enabling smart RAM threshold reveals percentage input', async () => {
+    await options.locator('.nav-item[data-section="advanced"]').click();
+    const toggle = options.locator('#opt-mem-threshold');
+    const control = options.locator('#mem-threshold-control');
+    await expect(control).toHaveClass(/hidden/);
+
+    await toggle.click();
+    await expect(control).not.toHaveClass(/hidden/);
+
+    // Restore
+    await toggle.click();
   });
 
   test('tab limit number input is hidden by default', async () => {
@@ -336,10 +401,13 @@ test.describe('Options Page', () => {
   });
 
   // -- Stats section --
-  test('stats section shows total suspended and RAM saved', async () => {
+  test('stats section shows expanded metrics and live system RAM card', async () => {
     await options.locator('.nav-item[data-section="stats"]').click();
+    await expect(options.locator('#stats-sys-ram-card')).toBeVisible();
     await expect(options.locator('#stat-total-tabs')).toBeVisible();
     await expect(options.locator('#stat-total-mb')).toBeVisible();
+    await expect(options.locator('#stat-today-tabs')).toBeVisible();
+    await expect(options.locator('#stat-peak-tabs')).toBeVisible();
   });
 
   test('reset stats button is present in stats section', async () => {

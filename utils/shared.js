@@ -7,9 +7,14 @@
   'use strict';
 
   const ALARM_NAME = 'ram-saver-check';
+  const PAUSE_ALARM_NAME = 'ram-saver-resume';
   const RAM_PER_TAB_MB = 60;
   const MIN_ALARM_DELAY_MS = 30 * 1000;
   const DIRTY_FORM_COOLDOWN_MS = 5 * 60 * 1000;
+  const ACTIVE_MEDIA_COOLDOWN_MS = 5 * 60 * 1000;
+  const MEMORY_RECHECK_DELAY_MS = 2 * 60 * 1000;
+  const TIMER_PRESETS_MINUTES = Object.freeze([2, 5, 10, 15, 30, 60, 120, 240, 480, 720]);
+  const SNOOZE_PRESETS_MINUTES = Object.freeze([30, 60, 120, 240]);
   const SYSTEM_URL_PREFIXES = Object.freeze([
     'chrome://',
     'chrome-extension://',
@@ -30,12 +35,16 @@
     noSuspendPinned: true,
     noSuspendForms: true,
     noSuspendGrouped: false,
+    noSuspendOffline: true,
+    noSuspendMedia: true,
     suspendOnMinimize: false,
     // Advanced
     lazyLoadStartup: true,
     activeTabLimit: false,
     activeTabLimitCount: 20,
     aggressiveMode: false,
+    memoryThresholdEnabled: false,
+    memoryThresholdPercent: 80,
     // Badge & Indicators
     showBadge: true,
     markSuspendedTitle: true
@@ -342,6 +351,127 @@
   }
 
   /**
+   * Returns true if temporary pause (Snooze) is currently active.
+   * @param {number} pausedUntil
+   * @param {number} [nowMs=Date.now()]
+   * @returns {boolean}
+   */
+  function isPaused(pausedUntil, nowMs = Date.now()) {
+    return typeof pausedUntil === 'number' && Number.isFinite(pausedUntil) && pausedUntil > nowMs;
+  }
+
+  /**
+   * Returns remaining pause duration in milliseconds, or 0 if not paused.
+   * @param {number} pausedUntil
+   * @param {number} [nowMs=Date.now()]
+   * @returns {number}
+   */
+  function getRemainingPauseMs(pausedUntil, nowMs = Date.now()) {
+    return isPaused(pausedUntil, nowMs) ? pausedUntil - nowMs : 0;
+  }
+
+  /**
+   * Computes system RAM usage stats from chrome.system.memory.getInfo() payload.
+   * @param {{ capacity: number, availableCapacity: number }|null|undefined} memInfo
+   * @returns {{ totalBytes: number, usedBytes: number, availableBytes: number, totalGB: number, usedGB: number, availableGB: number, usedPercent: number }|null}
+   */
+  function calculateMemoryUsage(memInfo) {
+    if (!memInfo || typeof memInfo.capacity !== 'number' || !Number.isFinite(memInfo.capacity) || memInfo.capacity <= 0) {
+      return null;
+    }
+    const totalBytes = memInfo.capacity;
+    const rawAvail = typeof memInfo.availableCapacity === 'number' && Number.isFinite(memInfo.availableCapacity)
+      ? memInfo.availableCapacity
+      : 0;
+    const availableBytes = Math.max(0, Math.min(totalBytes, rawAvail));
+    const usedBytes = Math.max(0, totalBytes - availableBytes);
+    const bytesPerGB = 1024 * 1024 * 1024;
+    const totalGB = Math.round((totalBytes / bytesPerGB) * 10) / 10;
+    const usedGB = Math.round((usedBytes / bytesPerGB) * 10) / 10;
+    const availableGB = Math.round((availableBytes / bytesPerGB) * 10) / 10;
+    const usedPercent = Math.round((usedBytes / totalBytes) * 100);
+    return {
+      totalBytes,
+      usedBytes,
+      availableBytes,
+      totalGB,
+      usedGB,
+      availableGB,
+      usedPercent
+    };
+  }
+
+  /**
+   * Returns true if auto-suspension is allowed under the current system RAM threshold setting.
+   * Fails open (returns true) if memoryThresholdEnabled is off or memInfo is unavailable.
+   * @param {{ capacity: number, availableCapacity: number }|null|undefined} memInfo
+   * @param {object} settings
+   * @returns {boolean}
+   */
+  function isMemoryAboveThreshold(memInfo, settings) {
+    if (!settings || !settings.memoryThresholdEnabled) return true;
+    const usage = calculateMemoryUsage(memInfo);
+    if (!usage) return true;
+    const rawThreshold = Number(settings.memoryThresholdPercent);
+    const threshold = Number.isFinite(rawThreshold)
+      ? Math.max(1, Math.min(100, rawThreshold))
+      : 80;
+    return usage.usedPercent >= threshold;
+  }
+
+  /**
+   * Returns the effective inactivity threshold in milliseconds (respecting aggressiveMode).
+   * @param {object} settings
+   * @returns {number}
+   */
+  function getEffectiveThresholdMs(settings) {
+    const rawMinutes = Number(settings?.thresholdMinutes);
+    const thresholdMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0
+      ? rawMinutes
+      : DEFAULT_SETTINGS.thresholdMinutes;
+    const effectiveMinutes = settings?.aggressiveMode
+      ? Math.min(thresholdMinutes, 5)
+      : thresholdMinutes;
+    return Math.max(1, effectiveMinutes) * 60 * 1000;
+  }
+
+  /**
+   * Returns the local calendar date string (YYYY-MM-DD) for daily stats rollover.
+   * @param {Date|number} [date=new Date()]
+   * @returns {string}
+   */
+  function getLocalDateKey(date = new Date()) {
+    const d = date instanceof Date ? date : new Date(date);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  /**
+   * Returns the specific immunity reason for a tab, or null if not immune.
+   * @param {object} tab
+   * @param {object} settings
+   * @param {boolean} [isExempt=false]
+   * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
+   * @returns {'exempt'|'pinned'|'audible'|'grouped'|'system'|'domain'|'url'|null}
+   */
+  function getTabImmunityReason(tab, settings, isExempt = false, compiledWhitelist = null) {
+    if (!tab) return 'system';
+    if (isExempt) return 'exempt';
+    if (settings?.noSuspendPinned && tab.pinned) return 'pinned';
+    if (settings?.noSuspendAudio && tab.audible) return 'audible';
+    if (settings?.noSuspendGrouped && isTabInGroup(tab)) return 'grouped';
+    if (!tab.url || tab.url === 'about:blank' || isSystemUrl(tab.url)) return 'system';
+    if (compiledWhitelist) {
+      return matchCompiledWhitelist(tab.url, compiledWhitelist);
+    }
+    if (isDomainWhitelisted(tab.url, settings?.whitelist)) return 'domain';
+    if (isUrlWhitelisted(tab.url, settings?.whitelistUrls)) return 'url';
+    return null;
+  }
+
+  /**
    * Determines whether a tab is immune from suspension (ignoring inactivity time).
    * @param {object} tab
    * @param {object} settings
@@ -350,18 +480,35 @@
    * @returns {boolean}
    */
   function isTabImmune(tab, settings, isExempt = false, compiledWhitelist = null) {
-    if (!tab) return true;
-    if (isExempt) return true;
-    if (settings?.noSuspendPinned && tab.pinned) return true;
-    if (settings?.noSuspendAudio && tab.audible) return true;
-    if (settings?.noSuspendGrouped && isTabInGroup(tab)) return true;
-    if (!tab.url || tab.url === 'about:blank' || isSystemUrl(tab.url)) return true;
-    if (compiledWhitelist) {
-      return matchCompiledWhitelist(tab.url, compiledWhitelist) !== null;
+    return getTabImmunityReason(tab, settings, isExempt, compiledWhitelist) !== null;
+  }
+
+  /**
+   * Computes milliseconds remaining until a non-immune background tab becomes eligible
+   * for automatic suspension, or null if the tab is active, discarded, or immune.
+   * @param {object} tab
+   * @param {object} settings
+   * @param {number|undefined} lastActiveMs
+   * @param {number} nowMs
+   * @param {boolean} [isExempt=false]
+   * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
+   * @returns {number|null}
+   */
+  function getTabRemainingMs(
+    tab,
+    settings,
+    lastActiveMs,
+    nowMs,
+    isExempt = false,
+    compiledWhitelist = null
+  ) {
+    if (!tab || tab.active || tab.discarded) return null;
+    if (getTabImmunityReason(tab, settings, isExempt, compiledWhitelist) !== null) return null;
+    const thresholdMs = getEffectiveThresholdMs(settings);
+    if (typeof lastActiveMs !== 'number' || !Number.isFinite(lastActiveMs)) {
+      return thresholdMs;
     }
-    if (isDomainWhitelisted(tab.url, settings?.whitelist)) return true;
-    if (isUrlWhitelisted(tab.url, settings?.whitelistUrls)) return true;
-    return false;
+    return Math.max(0, (lastActiveMs + thresholdMs) - nowMs);
   }
 
   /**
@@ -370,10 +517,11 @@
    * @param {object} settings - Extension settings
    * @param {number} lastActiveMs - Timestamp when tab was last active (ms since epoch)
    * @param {number} nowMs - Current timestamp (ms since epoch)
-   * @param {boolean} [forceAll=false] - If true, ignore the time threshold
+   * @param {boolean} [forceAll=false] - If true, ignore the time threshold and global pause/offline/RAM gates
    * @param {boolean} [isExempt=false] - If true, tab is session-exempt
    * @param {boolean} [hasUnsavedForm=false] - If true, tab has unsaved form inputs
    * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
+   * @param {{ pausedUntil?: number, isOffline?: boolean, hasActiveMedia?: boolean, memoryAboveThreshold?: boolean }|null} [context=null]
    * @returns {{ eligible: boolean, reason: string }}
    */
   function isTabEligible(
@@ -384,15 +532,28 @@
     forceAll = false,
     isExempt = false,
     hasUnsavedForm = false,
-    compiledWhitelist = null
+    compiledWhitelist = null,
+    context = null
   ) {
     if (!tab) return { eligible: false, reason: 'invalid_tab' };
     if (tab.active) return { eligible: false, reason: 'active' };
     if (tab.discarded) return { eligible: false, reason: 'already_discarded' };
     if (isExempt) return { eligible: false, reason: 'tab_exempt' };
+    if (!forceAll && context && isPaused(context.pausedUntil, nowMs)) {
+      return { eligible: false, reason: 'paused' };
+    }
+    if (!forceAll && settings.noSuspendOffline && context?.isOffline) {
+      return { eligible: false, reason: 'offline' };
+    }
+    if (!forceAll && settings.memoryThresholdEnabled && context?.memoryAboveThreshold === false) {
+      return { eligible: false, reason: 'memory_below_threshold' };
+    }
     if (settings.noSuspendPinned && tab.pinned) return { eligible: false, reason: 'pinned' };
     if (settings.noSuspendAudio && tab.audible) return { eligible: false, reason: 'audible' };
     if (settings.noSuspendForms && hasUnsavedForm) return { eligible: false, reason: 'unsaved_form' };
+    if (settings.noSuspendMedia && context?.hasActiveMedia) {
+      return { eligible: false, reason: 'active_media' };
+    }
     if (settings.noSuspendGrouped && isTabInGroup(tab)) {
       return { eligible: false, reason: 'grouped' };
     }
@@ -412,11 +573,7 @@
       }
     }
 
-    const effectiveThreshold = settings.aggressiveMode
-      ? Math.min(settings.thresholdMinutes, 5)
-      : settings.thresholdMinutes;
-
-    const thresholdMs = effectiveThreshold * 60 * 1000;
+    const thresholdMs = getEffectiveThresholdMs(settings);
     const inactiveMs = nowMs - lastActiveMs;
 
     if (!forceAll && inactiveMs < thresholdMs) {
@@ -439,6 +596,7 @@
    * @param {Map<number, number>|null} [dirtyFormMap=null] - Map of tabId -> cooldown expiration ms
    * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
    * @param {number} [minDelayMs=MIN_ALARM_DELAY_MS]
+   * @param {{ pausedUntil?: number, activeMediaMap?: Map<number, number>|null }|null} [extra=null]
    * @returns {number|null}
    */
   function computeNextCheckDelayMs(
@@ -449,15 +607,19 @@
     nowMs,
     dirtyFormMap = null,
     compiledWhitelist = null,
-    minDelayMs = MIN_ALARM_DELAY_MS
+    minDelayMs = MIN_ALARM_DELAY_MS,
+    extra = null
   ) {
     if (!settings || !settings.enabled) return null;
 
-    const effectiveThreshold = settings.aggressiveMode
-      ? Math.min(settings.thresholdMinutes, 5)
-      : settings.thresholdMinutes;
-    const rawThresholdMs = effectiveThreshold * 60 * 1000;
+    const pausedUntil = extra?.pausedUntil || 0;
+    if (isPaused(pausedUntil, nowMs)) {
+      return Math.max(minDelayMs, pausedUntil - nowMs);
+    }
+
+    const rawThresholdMs = getEffectiveThresholdMs(settings);
     const maxDelayMs = Math.max(minDelayMs, rawThresholdMs);
+    const activeMediaMap = extra?.activeMediaMap || null;
 
     let earliestDelayMs = maxDelayMs;
 
@@ -470,10 +632,15 @@
         if (isTabImmune(tab, settings, isExempt, compiledWhitelist)) continue;
 
         const dirtyUntil = dirtyFormMap ? dirtyFormMap.get(tab.id) : undefined;
-        if (dirtyUntil !== undefined && dirtyUntil > nowMs) {
-          const dirtyRemaining = dirtyUntil - nowMs;
-          if (dirtyRemaining < earliestDelayMs) {
-            earliestDelayMs = dirtyRemaining;
+        const mediaUntil = activeMediaMap ? activeMediaMap.get(tab.id) : undefined;
+        const cooldownUntil = Math.max(
+          dirtyUntil !== undefined && dirtyUntil > nowMs ? dirtyUntil : 0,
+          mediaUntil !== undefined && mediaUntil > nowMs ? mediaUntil : 0
+        );
+        if (cooldownUntil > nowMs) {
+          const cooldownRemaining = cooldownUntil - nowMs;
+          if (cooldownRemaining < earliestDelayMs) {
+            earliestDelayMs = cooldownRemaining;
           }
           continue;
         }
@@ -494,9 +661,14 @@
 
   const RamSaverUtils = Object.freeze({
     ALARM_NAME,
+    PAUSE_ALARM_NAME,
     RAM_PER_TAB_MB,
     MIN_ALARM_DELAY_MS,
     DIRTY_FORM_COOLDOWN_MS,
+    ACTIVE_MEDIA_COOLDOWN_MS,
+    MEMORY_RECHECK_DELAY_MS,
+    TIMER_PRESETS_MINUTES,
+    SNOOZE_PRESETS_MINUTES,
     SYSTEM_URL_PREFIXES,
     DEFAULT_SETTINGS,
     normalizeUrl,
@@ -506,12 +678,20 @@
     isValidUrl,
     isSystemUrl,
     isTabInGroup,
+    isPaused,
+    getRemainingPauseMs,
+    calculateMemoryUsage,
+    isMemoryAboveThreshold,
+    getEffectiveThresholdMs,
+    getLocalDateKey,
     compileWhitelist,
     findMatchingDomain,
     isDomainWhitelisted,
     findMatchingUrl,
     isUrlWhitelisted,
+    getTabImmunityReason,
     isTabImmune,
+    getTabRemainingMs,
     isTabEligible,
     computeNextCheckDelayMs
   });

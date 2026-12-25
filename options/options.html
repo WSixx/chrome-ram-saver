@@ -68,16 +68,26 @@
           </div>
         </div>
 
-        <!-- Inactivity timer slider -->
+        <!-- Inactivity timer slider + extended presets -->
         <div class="card">
           <div class="slider-header">
             <span class="field-label" data-i18n="inactivityTimer">Inactive time</span>
             <span class="slider-value-badge" id="timer-display">30 min</span>
           </div>
-          <input type="range" id="opt-timer" class="slider" min="1" max="60" step="1" value="30" />
+          <input type="range" id="opt-timer" class="slider" min="1" max="720" step="1" value="30" />
           <div class="slider-range-labels">
             <span>1 min</span>
-            <span>60 min</span>
+            <span data-i18n="timerRangeMax">12 hours</span>
+          </div>
+          <div class="timer-presets" id="timer-presets" role="group">
+            <button type="button" class="preset-chip" data-minutes="5">5m</button>
+            <button type="button" class="preset-chip" data-minutes="15">15m</button>
+            <button type="button" class="preset-chip" data-minutes="30">30m</button>
+            <button type="button" class="preset-chip" data-minutes="60">1h</button>
+            <button type="button" class="preset-chip" data-minutes="120">2h</button>
+            <button type="button" class="preset-chip" data-minutes="240">4h</button>
+            <button type="button" class="preset-chip" data-minutes="480">8h</button>
+            <button type="button" class="preset-chip" data-minutes="720">12h</button>
           </div>
         </div>
 
@@ -148,6 +158,42 @@
             </div>
             <label class="toggle">
               <input type="checkbox" id="opt-no-grouped" />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Don't suspend when offline -->
+        <div class="card">
+          <div class="field row">
+            <div class="field-info">
+              <label class="field-label" for="opt-no-offline" data-i18n="noSuspendOffline">
+                Don't suspend tabs when offline
+              </label>
+              <p class="field-desc" data-i18n="noSuspendOfflineDesc">
+                Prevents discarding open pages when there is no internet connection
+              </p>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="opt-no-offline" />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Don't suspend PiP / active calls & media -->
+        <div class="card">
+          <div class="field row">
+            <div class="field-info">
+              <label class="field-label" for="opt-no-media" data-i18n="noSuspendMedia">
+                Don't suspend Picture-in-Picture or active calls
+              </label>
+              <p class="field-desc" data-i18n="noSuspendMediaDesc">
+                Protects tabs with Picture-in-Picture video, active video playback, or live camera/mic streams
+              </p>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="opt-no-media" />
               <span class="toggle-track"><span class="toggle-thumb"></span></span>
             </label>
           </div>
@@ -313,6 +359,31 @@
             </label>
           </div>
         </div>
+
+        <!-- Smart RAM threshold mode -->
+        <div class="card">
+          <div class="field row">
+            <div class="field-info">
+              <label class="field-label" for="opt-mem-threshold" data-i18n="memoryThresholdTitle">
+                Smart RAM threshold mode
+              </label>
+              <p class="field-desc accent-desc" data-i18n="memoryThresholdDesc">
+                Only auto-suspend inactive tabs when system RAM usage exceeds the configured limit
+              </p>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="opt-mem-threshold" />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+          <div class="sub-control hidden" id="mem-threshold-control">
+            <label class="field-label-sm" for="opt-mem-threshold-pct" data-i18n="memoryThresholdPercent">
+              Minimum RAM usage (%)
+            </label>
+            <input type="number" id="opt-mem-threshold-pct" class="number-input" min="50" max="95" value="80" />
+            <span class="sys-ram-inline-hint" id="adv-sys-ram-hint"></span>
+          </div>
+        </div>
       </section>
 
       <!-- ================================================================ -->
@@ -360,20 +431,54 @@
       <section id="stats" class="section hidden">
         <h2 class="section-title" data-i18n="sectionStats">Statistics</h2>
 
+        <!-- Live System RAM Card -->
+        <div class="card sys-ram-panel hidden" id="stats-sys-ram-card">
+          <div class="sys-ram-panel-header">
+            <div>
+              <div class="field-label" data-i18n="systemRamLabel">System RAM</div>
+              <p class="field-desc" id="stats-sys-ram-detail">—</p>
+            </div>
+            <span class="slider-value-badge" id="stats-sys-ram-pct">0%</span>
+          </div>
+          <div
+            class="sys-ram-track"
+            id="stats-sys-ram-progressbar"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="sys-ram-fill" id="stats-sys-ram-fill"></div>
+          </div>
+        </div>
+
         <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-icon">📂</div>
             <div class="stat-value" id="stat-total-tabs">0</div>
             <div class="stat-label" data-i18n="totalSuspended">Total tabs suspended</div>
+            <div class="stat-sub" id="stat-breakdown"></div>
           </div>
           <div class="stat-card">
             <div class="stat-icon">💾</div>
             <div class="stat-value" id="stat-total-mb">0 MB</div>
             <div class="stat-label" data-i18n="totalSaved">Estimated RAM saved</div>
+            <div class="stat-sub" id="stat-session-summary"></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon">📅</div>
+            <div class="stat-value" id="stat-today-tabs">0</div>
+            <div class="stat-label" data-i18n="suspendedTodayLabel">Suspended today</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon">🏆</div>
+            <div class="stat-value" id="stat-peak-tabs">0</div>
+            <div class="stat-label" data-i18n="peakSuspendedLabel">Peak simultaneous tabs</div>
+            <div class="stat-sub" id="stat-peak-mb"></div>
           </div>
         </div>
 
-        <div class="card" style="margin-top: 16px;">
+        <div class="card" style="margin-top: 4px;">
           <p class="field-desc" id="stats-estimation-note" style="margin-bottom: 12px;">
             RAM savings are estimated at 60 MB per suspended tab.
             Actual savings depend on each tab's content.

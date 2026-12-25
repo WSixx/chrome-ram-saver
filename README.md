@@ -18,19 +18,21 @@
 ## Features
 
 - ⚡ **Automatic suspension** — tabs inactive for a configurable time are suspended using Chrome's native `tabs.discard()` API
-- 💾 **RAM savings display** — see how much memory you've saved in real time
-- 📑 **Window tabs manager** — real-time tab drawer in popup showing active, suspended, and background tabs with instant 💤 / 🔄 actions
-- 🎵 **Smart exclusions** — tabs with audio, pinned tabs, and system pages are configurable exclusions
+- ⏸ **Temporary pause (Snooze)** — pause auto-suspension for 30 min, 1h, 2h, or 4h with automatic resume via `chrome.alarms`
+- 🧠 **Live system RAM monitor & smart threshold** — view real system RAM usage locally (`chrome.system.memory`) and optionally auto-suspend only when RAM pressure exceeds a configurable percentage
+- 💾 **Expanded local statistics** — track real-time session savings, daily suspensions, simultaneous peak records, and automatic vs. manual breakdown
+- 📑 **Window tabs manager** — real-time tab drawer in popup with status filter pills, per-tab countdown/immunity reason, background individual wake (`🔄`), and bulk "Wake all"
+- 🎵 **Smart exclusions** — configurable protection for audio, pinned tabs, tab groups, unsaved forms, offline state, and Picture-in-Picture / active calls (camera/mic streams)
 - 🛡️ **Whitelist** — exclude domains or specific URLs from ever being suspended
-- 🎚️ **Flexible timer** — slider from 1 to 60 minutes of inactivity
+- 🎚️ **Flexible extended timer** — slider and quick presets from 1 minute up to 12 hours
 - 💤 **Visual indicators** — suspended tabs show a 💤 in the title and a gray "Z" favicon in Chrome's tab bar
 - 🌍 **Trilingual** — English, Português (Brasil), and Español with a language picker
 - 🌙 **Dark/Light mode** — follows your system theme automatically
 - 🔘 **Global toggle** — pause all auto-suspension without uninstalling
-- 🖱️ **Context menu** — right-click anywhere to suspend the current tab, suspend other tabs, or whitelist the domain
+- 🖱️ **Context menu** — right-click anywhere to suspend the current tab, suspend other tabs, wake suspended tabs in the window, or whitelist the domain
 - ⌨️ **Keyboard shortcuts** — `Alt+Shift+S` to suspend current tab, `Alt+Shift+O` to suspend other tabs (fully customizable in Chrome)
 - 📌 **Suspend on minimize** — suspend tabs when Chrome loses focus
-- 🚀 **Advanced optimization** — lazy startup loading, active tab limit, and aggressive saving mode
+- 🚀 **Advanced optimization** — lazy startup loading, active tab limit, aggressive saving mode, and RAM-pressure gating
 - 🔒 **100% Privacy & Zero Telemetry** — no tracking, no analytics, no external servers; everything stays local on your machine
 
 ## How it works
