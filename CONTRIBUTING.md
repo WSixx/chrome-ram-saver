@@ -77,9 +77,9 @@ This repository uses [Conventional Commits](https://www.conventionalcommits.org/
 - `refactor:` — code restructuring without behavior changes
 
 When opening a Pull Request:
-1. Create a focused branch (e.g., `feat/battery-saver-mode` or `fix/whitelist-edge-case`).
+1. Never commit or push directly to `main` — always create a focused branch (e.g., `feat/battery-saver-mode` or `fix/whitelist-edge-case`).
 2. Ensure `npm run lint` and `npm run test:unit` pass cleanly.
-3. Fill out the Pull Request template describing the problem, solution, and verification performed.
+3. Open a Pull Request targeting `main` and fill out the Pull Request template describing the problem, solution, and verification performed. Once merged into `main`, `release-please` automatically prepares the release PR and changelog.
 
 ## Reporting Bugs & Suggesting Features
 

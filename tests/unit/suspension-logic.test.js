@@ -6,6 +6,13 @@
 const {
   MIN_ALARM_DELAY_MS,
   compileWhitelist,
+  isPaused,
+  getRemainingPauseMs,
+  calculateMemoryUsage,
+  isMemoryAboveThreshold,
+  getTabImmunityReason,
+  getTabRemainingMs,
+  getLocalDateKey,
   isTabEligible,
   isTabImmune,
   computeNextCheckDelayMs,
@@ -41,7 +48,11 @@ function makeSettings(overrides = {}) {
     noSuspendPinned: true,
     noSuspendForms: true,
     noSuspendGrouped: false,
+    noSuspendOffline: true,
+    noSuspendMedia: true,
     aggressiveMode: false,
+    memoryThresholdEnabled: false,
+    memoryThresholdPercent: 80,
     ...overrides,
   };
 }
@@ -450,5 +461,152 @@ describe('computeNextCheckDelayMs()', () => {
       dirtyFormMap
     );
     expect(delay).toBe(MIN_ALARM_DELAY_MS);
+  });
+
+  test('sleeps until Snooze expires when pausedUntil is in the future', () => {
+    const settings = makeSettings({ thresholdMinutes: 30 });
+    const tabs = [makeTab({ id: 1 })];
+    const delay = computeNextCheckDelayMs(
+      tabs,
+      settings,
+      { tab_1: NOW - MINS(45) },
+      {},
+      NOW,
+      null,
+      null,
+      MIN_ALARM_DELAY_MS,
+      { pausedUntil: NOW + MINS(90) }
+    );
+    expect(delay).toBe(MINS(90));
+  });
+
+  test('respects active-media cooldown map alongside dirty-form map', () => {
+    const settings = makeSettings({ thresholdMinutes: 30 });
+    const tabs = [makeTab({ id: 1 })];
+    const activeMediaMap = new Map([[1, NOW + MINS(5)]]);
+    const delay = computeNextCheckDelayMs(
+      tabs,
+      settings,
+      { tab_1: NOW - MINS(45) },
+      {},
+      NOW,
+      null,
+      null,
+      MIN_ALARM_DELAY_MS,
+      { activeMediaMap }
+    );
+    expect(delay).toBe(MINS(5));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Snooze, System RAM, Immunity Reason, Countdown & New Context Gates
+// ---------------------------------------------------------------------------
+describe('Snooze & System RAM helpers', () => {
+  test('isPaused() and getRemainingPauseMs() handle active, expired, and invalid values', () => {
+    expect(isPaused(NOW + MINS(10), NOW)).toBe(true);
+    expect(getRemainingPauseMs(NOW + MINS(10), NOW)).toBe(MINS(10));
+    expect(isPaused(NOW - 1000, NOW)).toBe(false);
+    expect(getRemainingPauseMs(NOW - 1000, NOW)).toBe(0);
+    expect(isPaused(0, NOW)).toBe(false);
+    expect(isPaused(null, NOW)).toBe(false);
+  });
+
+  test('calculateMemoryUsage() computes GB and percent accurately', () => {
+    const GB = 1024 * 1024 * 1024;
+    const usage = calculateMemoryUsage({ capacity: 16 * GB, availableCapacity: 4 * GB });
+    expect(usage).toMatchObject({
+      totalGB: 16,
+      usedGB: 12,
+      availableGB: 4,
+      usedPercent: 75,
+    });
+    expect(calculateMemoryUsage(null)).toBeNull();
+    expect(calculateMemoryUsage({ capacity: 0, availableCapacity: 0 })).toBeNull();
+  });
+
+  test('isMemoryAboveThreshold() gates auto-suspension only when enabled', () => {
+    const GB = 1024 * 1024 * 1024;
+    const mem60 = { capacity: 10 * GB, availableCapacity: 4 * GB }; // 60% used
+    const mem85 = { capacity: 10 * GB, availableCapacity: 1.5 * GB }; // 85% used
+
+    expect(isMemoryAboveThreshold(mem60, makeSettings({ memoryThresholdEnabled: false }))).toBe(true);
+    expect(isMemoryAboveThreshold(mem60, makeSettings({ memoryThresholdEnabled: true, memoryThresholdPercent: 80 }))).toBe(false);
+    expect(isMemoryAboveThreshold(mem85, makeSettings({ memoryThresholdEnabled: true, memoryThresholdPercent: 80 }))).toBe(true);
+    // Fail-open when API returns null
+    expect(isMemoryAboveThreshold(null, makeSettings({ memoryThresholdEnabled: true, memoryThresholdPercent: 80 }))).toBe(true);
+  });
+});
+
+describe('isTabEligible() — context gates (paused, offline, media, RAM threshold)', () => {
+  const inactiveAgo = NOW - MINS(60);
+
+  test('blocks auto-suspension when paused, allows when forceAll=true', () => {
+    const settings = makeSettings();
+    const tab = makeTab();
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW, false, false, false, null, { pausedUntil: NOW + MINS(30) }))
+      .toEqual({ eligible: false, reason: 'paused' });
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW, true, false, false, null, { pausedUntil: NOW + MINS(30) }))
+      .toEqual({ eligible: true, reason: 'ok' });
+  });
+
+  test('blocks auto-suspension when offline and noSuspendOffline=true', () => {
+    const tab = makeTab();
+    expect(isTabEligible(tab, makeSettings({ noSuspendOffline: true }), inactiveAgo, NOW, false, false, false, null, { isOffline: true }))
+      .toEqual({ eligible: false, reason: 'offline' });
+    expect(isTabEligible(tab, makeSettings({ noSuspendOffline: false }), inactiveAgo, NOW, false, false, false, null, { isOffline: true }))
+      .toEqual({ eligible: true, reason: 'ok' });
+  });
+
+  test('blocks suspension when tab has active media/PiP and noSuspendMedia=true', () => {
+    const tab = makeTab();
+    expect(isTabEligible(tab, makeSettings({ noSuspendMedia: true }), inactiveAgo, NOW, false, false, false, null, { hasActiveMedia: true }))
+      .toEqual({ eligible: false, reason: 'active_media' });
+    expect(isTabEligible(tab, makeSettings({ noSuspendMedia: false }), inactiveAgo, NOW, false, false, false, null, { hasActiveMedia: true }))
+      .toEqual({ eligible: true, reason: 'ok' });
+  });
+
+  test('blocks auto-suspension when RAM is below threshold', () => {
+    const tab = makeTab();
+    const s = makeSettings({ memoryThresholdEnabled: true, memoryThresholdPercent: 80 });
+    expect(isTabEligible(tab, s, inactiveAgo, NOW, false, false, false, null, { memoryAboveThreshold: false }))
+      .toEqual({ eligible: false, reason: 'memory_below_threshold' });
+    expect(isTabEligible(tab, s, inactiveAgo, NOW, false, false, false, null, { memoryAboveThreshold: true }))
+      .toEqual({ eligible: true, reason: 'ok' });
+  });
+});
+
+describe('getTabImmunityReason(), getTabRemainingMs() & getLocalDateKey()', () => {
+  test('returns specific immunity reason in priority order', () => {
+    const s = makeSettings({
+      noSuspendGrouped: true,
+      whitelist: ['github.com'],
+      whitelistUrls: ['https://app.example.com/live'],
+    });
+    const compiled = compileWhitelist(s.whitelist, s.whitelistUrls);
+
+    expect(getTabImmunityReason(makeTab(), s, true, compiled)).toBe('exempt');
+    expect(getTabImmunityReason(makeTab({ pinned: true }), s, false, compiled)).toBe('pinned');
+    expect(getTabImmunityReason(makeTab({ audible: true }), s, false, compiled)).toBe('audible');
+    expect(getTabImmunityReason(makeTab({ groupId: 7 }), s, false, compiled)).toBe('grouped');
+    expect(getTabImmunityReason(makeTab({ url: 'chrome://settings' }), s, false, compiled)).toBe('system');
+    expect(getTabImmunityReason(makeTab({ url: 'https://docs.github.com' }), s, false, compiled)).toBe('domain');
+    expect(getTabImmunityReason(makeTab({ url: 'https://app.example.com/live/1' }), s, false, compiled)).toBe('url');
+    expect(getTabImmunityReason(makeTab({ url: 'https://example.com' }), s, false, compiled)).toBeNull();
+  });
+
+  test('getTabRemainingMs() returns remaining ms for background tabs and null for active/discarded/immune', () => {
+    const s = makeSettings({ thresholdMinutes: 30 });
+    expect(getTabRemainingMs(makeTab({ active: true }), s, NOW, NOW)).toBeNull();
+    expect(getTabRemainingMs(makeTab({ discarded: true }), s, NOW, NOW)).toBeNull();
+    expect(getTabRemainingMs(makeTab({ pinned: true }), s, NOW, NOW)).toBeNull();
+    expect(getTabRemainingMs(makeTab(), s, NOW - MINS(12), NOW)).toBe(MINS(18));
+    expect(getTabRemainingMs(makeTab(), s, NOW - MINS(40), NOW)).toBe(0);
+    expect(getTabRemainingMs(makeTab(), s, undefined, NOW)).toBe(MINS(30));
+  });
+
+  test('getLocalDateKey() formats local YYYY-MM-DD', () => {
+    const key = getLocalDateKey(new Date(2026, 0, 5)); // Jan 5, 2026
+    expect(key).toBe('2026-01-05');
   });
 });

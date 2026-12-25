@@ -29,7 +29,7 @@ Dev dependencies (`eslint`, `jest`, `@playwright/test`, `globals`) are strictly 
 4. **Safe DOM Rendering**: Use `document.createElement` and `textContent` when rendering user-supplied or tab-supplied data (titles, URLs, domains) — avoid `innerHTML` with dynamic strings.
 5. **Trilingual i18n Parity**: Any new or changed UI string must be added to `_locales/en/messages.json`, `_locales/pt_BR/messages.json`, and `_locales/es/messages.json`. Do not hardcode user-facing copy in JS.
 6. **Environment-Scoped ESLint**: `eslint.config.mjs` separates Service Worker, Browser, CommonJS, and Jest environments. Keep runtime extension scripts free of Node globals (`require`, `process`, `module` except the UMD export guard in `utils/shared.js`).
-7. **Versioning & Releases**: Releases are automated via `release-please` (`release-please-config.json`, `.release-please-manifest.json`). Do not manually bump versions in `package.json` or `manifest.json` unless specifically performing a release; follow **Conventional Commits** (`feat:`, `fix:`, `perf:`, `chore:`, `docs:`, `ci:`, `test:`, `refactor:`).
+7. **Branching, PRs & Releases**: Never commit or push directly to `main`. Always create a dedicated branch (e.g., `feat/...`, `fix/...`, `perf/...`, `chore/...`), push the branch, and open a Pull Request into `main` so CI validates the changes. Releases are automated via `release-please` (`release-please-config.json`, `.release-please-manifest.json`) once PRs are merged into `main`. Do not manually bump versions in `package.json` or `manifest.json` unless specifically performing a release; follow **Conventional Commits** (`feat:`, `fix:`, `perf:`, `chore:`, `docs:`, `ci:`, `test:`, `refactor:`).
 
 ## Common Commands
 

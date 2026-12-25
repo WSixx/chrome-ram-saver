@@ -8,10 +8,14 @@ const {
   normalizeUrl,
   extractHostname,
   isSystemUrl,
+  isPaused,
+  getRemainingPauseMs,
+  calculateMemoryUsage,
   compileWhitelist,
   findMatchingDomain,
   findMatchingUrl,
-  isTabImmune
+  getTabImmunityReason,
+  getTabRemainingMs
 } = globalThis.RamSaverUtils;
 
 // ---------------------------------------------------------------------------
@@ -20,8 +24,15 @@ const {
 const globalToggle      = document.getElementById('global-toggle');
 const statusDot         = document.getElementById('status-dot');
 const statusText        = document.getElementById('status-text');
+const snoozeControls    = document.getElementById('snooze-controls');
+const snoozeSelect      = document.getElementById('snooze-select');
+const btnResume         = document.getElementById('btn-resume');
 const statMb            = document.getElementById('stat-mb');
 const statTabs          = document.getElementById('stat-tabs');
+const sysRamCard        = document.getElementById('sys-ram-card');
+const sysRamValue       = document.getElementById('sys-ram-value');
+const sysRamProgressbar = document.getElementById('sys-ram-progressbar');
+const sysRamBarFill     = document.getElementById('sys-ram-bar-fill');
 const timerSelect       = document.getElementById('timer-select');
 const btnSuspendAll     = document.getElementById('btn-suspend-all');
 const btnSettings       = document.getElementById('btn-settings');
@@ -35,18 +46,22 @@ const tabsManagerCard   = document.getElementById('tabs-manager-card');
 const tabsManagerHeader = document.getElementById('tabs-manager-header');
 const tabsCountBadge    = document.getElementById('tabs-count-badge');
 const tabSearchInput    = document.getElementById('tab-search-input');
+const btnWakeAll        = document.getElementById('btn-wake-all');
+const tabFilterPills    = document.getElementById('tab-filter-pills');
 const tabsList          = document.getElementById('tabs-list');
 const tabsEmpty         = document.getElementById('tabs-empty');
 
 // Cached popup state
 let _settings = { ...DEFAULT_SETTINGS };
 let _compiledWhitelist = compileWhitelist([], []);
+let _pausedUntil = 0;
 let _currentTab = null;
 let _currentHostname = '';
 let _currentNormalizedUrl = '';
 let _rawWindowTabs = [];
 let _windowTabs = [];
 let _filterQuery = '';
+let _statusFilter = 'all';
 let _isCollapsed = false;
 let _tabsRendered = false;
 
@@ -95,12 +110,94 @@ function showToast(msg, duration = 2200) {
 }
 
 // ---------------------------------------------------------------------------
-// Status UI
+// Duration formatting helper
 // ---------------------------------------------------------------------------
-function updateStatusUI(enabled) {
-  statusDot.className = enabled ? 'status-dot active' : 'status-dot';
-  statusText.textContent = I18n.t(enabled ? 'toggleEnabled' : 'toggleDisabled');
+function formatCompactRemaining(ms) {
+  if (ms <= 0) return I18n.t('timeSoon');
+  const totalMinutes = Math.ceil(ms / 60000);
+  if (totalMinutes < 60) {
+    return I18n.t('timeMinutesCompact', { min: totalMinutes });
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (mins === 0) {
+    return I18n.t('timeHoursCompact', { hours });
+  }
+  return I18n.t('timeHoursMinutesCompact', { hours, min: mins });
+}
+
+function formatTimerOptionLabel(minutes) {
+  if (minutes < 60) return I18n.t('minutesShort', { min: minutes });
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (mins === 0) return I18n.t('timeHoursCompact', { hours });
+  return I18n.t('timeHoursMinutesCompact', { hours, min: mins });
+}
+
+// ---------------------------------------------------------------------------
+// Status & Snooze UI
+// ---------------------------------------------------------------------------
+function updateStatusUI(enabled, pausedUntil = _pausedUntil) {
+  const now = Date.now();
+  const paused = Boolean(enabled) && isPaused(pausedUntil, now);
+
+  if (!enabled) {
+    statusDot.className = 'status-dot';
+    statusText.textContent = I18n.t('toggleDisabled');
+    snoozeControls?.classList.add('hidden');
+  } else if (paused) {
+    const remaining = formatCompactRemaining(getRemainingPauseMs(pausedUntil, now));
+    statusDot.className = 'status-dot paused';
+    statusText.textContent = I18n.t('statusPausedRemaining', { time: remaining });
+    snoozeControls?.classList.remove('hidden');
+    snoozeSelect?.classList.add('hidden');
+    btnResume?.classList.remove('hidden');
+  } else {
+    statusDot.className = 'status-dot active';
+    statusText.textContent = I18n.t('toggleEnabled');
+    snoozeControls?.classList.remove('hidden');
+    snoozeSelect?.classList.remove('hidden');
+    if (snoozeSelect) snoozeSelect.value = '';
+    btnResume?.classList.add('hidden');
+  }
+
   btnSuspendAll.disabled = !enabled;
+}
+
+// ---------------------------------------------------------------------------
+// System RAM live bar (chrome.system.memory — zero SW wake-up)
+// ---------------------------------------------------------------------------
+function renderSystemMemory(memInfo) {
+  if (!sysRamCard) return;
+  const usage = calculateMemoryUsage(memInfo);
+  if (!usage) {
+    sysRamCard.classList.add('hidden');
+    return;
+  }
+
+  sysRamCard.classList.remove('hidden');
+  sysRamValue.textContent = I18n.t('systemRamUsage', {
+    used: usage.usedGB.toFixed(1),
+    total: usage.totalGB.toFixed(1),
+    pct: usage.usedPercent
+  });
+  sysRamBarFill.style.width = `${usage.usedPercent}%`;
+  sysRamBarFill.classList.remove('level-warn', 'level-high');
+  if (usage.usedPercent >= 85) {
+    sysRamBarFill.classList.add('level-high');
+  } else if (usage.usedPercent >= 70) {
+    sysRamBarFill.classList.add('level-warn');
+  }
+  sysRamProgressbar?.setAttribute('aria-valuenow', String(usage.usedPercent));
+}
+
+async function fetchSystemMemory() {
+  try {
+    if (!chrome.system?.memory?.getInfo) return null;
+    return await chrome.system.memory.getInfo();
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,17 +274,37 @@ function renderCurrentTabRow(activeTab, exemptData) {
 // Window Tabs Manager (DocumentFragment + Event Delegation + Zero-alloc Filter)
 // ---------------------------------------------------------------------------
 function updateTabsCountBadge(tabs) {
-  if (!tabsCountBadge) return;
   let suspendedCount = 0;
   for (let i = 0; i < tabs.length; i++) {
     if (tabs[i].discarded) suspendedCount++;
   }
-  tabsCountBadge.textContent = `${tabs.length} • ${suspendedCount} 💤`;
+  if (tabsCountBadge) {
+    tabsCountBadge.textContent = `${tabs.length} • ${suspendedCount} 💤`;
+  }
+  if (btnWakeAll) {
+    btnWakeAll.classList.toggle('hidden', suspendedCount === 0);
+    btnWakeAll.disabled = suspendedCount === 0;
+  }
 }
 
-function buildWindowTabsDOM(tabs, exemptData) {
+function getImmunityReasonLabel(reason) {
+  switch (reason) {
+    case 'pinned': return I18n.t('immunityPinned');
+    case 'audible': return I18n.t('immunityAudio');
+    case 'grouped': return I18n.t('immunityGrouped');
+    case 'domain': return I18n.t('immunityDomain');
+    case 'url': return I18n.t('immunityUrl');
+    case 'exempt': return I18n.t('immunityExempt');
+    case 'system': return I18n.t('immunitySystem');
+    default: return '';
+  }
+}
+
+function buildWindowTabsDOM(tabs, sessionData) {
   if (!tabsList) return;
 
+  const now = Date.now();
+  const autoActive = Boolean(_settings.enabled) && !isPaused(_pausedUntil, now);
   const labelActive = I18n.t('tabStatusActive');
   const labelSuspended = I18n.t('tabStatusSuspended');
   const labelImmune = I18n.t('tabStatusImmune');
@@ -202,20 +319,46 @@ function buildWindowTabsDOM(tabs, exemptData) {
   for (let i = 0; i < tabs.length; i++) {
     const tab = tabs[i];
     const hostname = extractHostname(tab.url) || tab.url || '';
-    const isExempt = Boolean(exemptData[`exempt_tab_${tab.id}`]);
-    const immune = isTabImmune(tab, _settings, isExempt, _compiledWhitelist);
+    const isExempt = Boolean(sessionData[`exempt_tab_${tab.id}`]);
+    const immunityReason = getTabImmunityReason(tab, _settings, isExempt, _compiledWhitelist);
+    const immune = immunityReason !== null;
 
     let statusClass = 'pill-inactive';
     let statusLabel = labelInactive;
+    let statusCategory = 'loaded';
+    let pillTooltip = '';
+    let domainSuffix = '';
+    let countdownText = '';
+
     if (tab.active) {
       statusClass = 'pill-active';
       statusLabel = labelActive;
+      statusCategory = 'loaded';
     } else if (tab.discarded) {
       statusClass = 'pill-suspended';
       statusLabel = labelSuspended;
+      statusCategory = 'suspended';
     } else if (immune) {
       statusClass = 'pill-immune';
       statusLabel = labelImmune;
+      statusCategory = 'immune';
+      const reasonLabel = getImmunityReasonLabel(immunityReason);
+      if (reasonLabel) {
+        domainSuffix = ` • ${reasonLabel}`;
+        pillTooltip = `${labelImmune}: ${reasonLabel}`;
+      }
+    } else if (autoActive) {
+      const remainingMs = getTabRemainingMs(
+        tab,
+        _settings,
+        sessionData[`tab_${tab.id}`],
+        now,
+        isExempt,
+        _compiledWhitelist
+      );
+      if (remainingMs !== null) {
+        countdownText = formatCompactRemaining(remainingMs);
+      }
     }
 
     const titleText = tab.title || labelUntitled;
@@ -252,19 +395,28 @@ function buildWindowTabsDOM(tabs, exemptData) {
 
     const domainEl = document.createElement('span');
     domainEl.className = 'tab-domain';
-    domainEl.textContent = hostname;
+    domainEl.textContent = `${hostname}${domainSuffix}`;
     textWrap.appendChild(domainEl);
 
     info.appendChild(textWrap);
     item.appendChild(info);
 
-    // Right meta: status pill + quick action button
+    // Right meta: optional countdown + status pill + quick action button
     const meta = document.createElement('div');
     meta.className = 'tab-meta';
+
+    if (countdownText) {
+      const cd = document.createElement('span');
+      cd.className = 'tab-countdown';
+      cd.textContent = countdownText;
+      cd.title = I18n.t('tabCountdownTitle', { time: countdownText });
+      meta.appendChild(cd);
+    }
 
     const pill = document.createElement('span');
     pill.className = `tab-status-pill ${statusClass}`;
     pill.textContent = statusLabel;
+    if (pillTooltip) pill.title = pillTooltip;
     meta.appendChild(pill);
 
     if (tab.discarded) {
@@ -292,6 +444,8 @@ function buildWindowTabsDOM(tabs, exemptData) {
 
     _windowTabs[i] = {
       el: item,
+      category: statusCategory,
+      isLoaded: !tab.discarded,
       searchText: `${titleText}\n${hostname}\n${urlText}`.toLowerCase()
     };
   }
@@ -308,12 +462,33 @@ function applyTabsFilter() {
 
   for (let i = 0; i < _windowTabs.length; i++) {
     const entry = _windowTabs[i];
-    const matches = !q || entry.searchText.includes(q);
+    let matchesStatus = true;
+    if (_statusFilter === 'loaded') {
+      matchesStatus = entry.isLoaded;
+    } else if (_statusFilter === 'suspended') {
+      matchesStatus = entry.category === 'suspended';
+    } else if (_statusFilter === 'immune') {
+      matchesStatus = entry.category === 'immune';
+    }
+    const matchesText = !q || entry.searchText.includes(q);
+    const matches = matchesStatus && matchesText;
     entry.el.classList.toggle('hidden', !matches);
     if (matches) visibleCount++;
   }
 
   tabsEmpty?.classList.toggle('hidden', visibleCount > 0);
+}
+
+function buildSessionKeys(tabs, activeTab) {
+  if (_isCollapsed) {
+    return activeTab ? [`exempt_tab_${activeTab.id}`] : [];
+  }
+  const keys = [];
+  for (let i = 0; i < tabs.length; i++) {
+    const id = tabs[i].id;
+    keys.push(`exempt_tab_${id}`, `tab_${id}`);
+  }
+  return keys;
 }
 
 /**
@@ -322,10 +497,11 @@ function applyTabsFilter() {
  */
 async function refreshTabState({ reloadSettings = false, reloadStats = false } = {}) {
   try {
-    const [windowTabs, settings, discardedTabs] = await Promise.all([
+    const [windowTabs, settings, discardedTabs, memInfo] = await Promise.all([
       chrome.tabs.query({ currentWindow: true }),
       reloadSettings ? chrome.storage.sync.get(DEFAULT_SETTINGS) : Promise.resolve(_settings),
-      reloadStats ? chrome.tabs.query({ discarded: true }) : Promise.resolve(null)
+      reloadStats ? chrome.tabs.query({ discarded: true }) : Promise.resolve(null),
+      reloadStats ? fetchSystemMemory() : Promise.resolve(null)
     ]);
 
     _rawWindowTabs = windowTabs;
@@ -340,21 +516,22 @@ async function refreshTabState({ reloadSettings = false, reloadStats = false } =
         sessionSavedMB: discardedTabs.length * RAM_PER_TAB_MB
       });
     }
+    if (memInfo) {
+      renderSystemMemory(memInfo);
+    }
 
     const activeTab = windowTabs.find((t) => t.active) || null;
     updateTabsCountBadge(windowTabs);
 
-    const exemptKeys = _isCollapsed
-      ? (activeTab ? [`exempt_tab_${activeTab.id}`] : [])
-      : windowTabs.map((t) => `exempt_tab_${t.id}`);
-    const exemptData = exemptKeys.length > 0
-      ? await chrome.storage.session.get(exemptKeys)
+    const sessionKeys = buildSessionKeys(windowTabs, activeTab);
+    const sessionData = sessionKeys.length > 0
+      ? await chrome.storage.session.get(sessionKeys)
       : {};
 
-    renderCurrentTabRow(activeTab, exemptData);
+    renderCurrentTabRow(activeTab, sessionData);
 
     if (!_isCollapsed) {
-      buildWindowTabsDOM(windowTabs, exemptData);
+      buildWindowTabsDOM(windowTabs, sessionData);
     } else {
       _tabsRendered = false;
     }
@@ -376,9 +553,15 @@ tabsList?.addEventListener('click', async (e) => {
     e.stopPropagation();
     const action = actionBtn.dataset.action;
     if (action === 'wake') {
-      await chrome.tabs.update(tabId, { active: true });
-      try { await chrome.tabs.reload(tabId); } catch { /* ignore */ }
-      window.close();
+      actionBtn.disabled = true;
+      actionBtn.textContent = '⏳';
+      try {
+        await chrome.tabs.reload(tabId);
+        showToast(I18n.t('toastTabWoken'));
+      } catch {
+        // Ignore tab reload errors
+      }
+      await refreshTabState({ reloadStats: true });
     } else if (action === 'suspend') {
       actionBtn.disabled = true;
       actionBtn.textContent = '⏳';
@@ -396,6 +579,59 @@ tabsList?.addEventListener('click', async (e) => {
     try { await chrome.tabs.reload(tabId); } catch { /* ignore */ }
   }
   window.close();
+});
+
+// Filter pills
+tabFilterPills?.addEventListener('click', (e) => {
+  const pill = e.target.closest('.filter-pill');
+  if (!pill) return;
+  const filter = pill.dataset.filter || 'all';
+  if (filter === _statusFilter) return;
+  _statusFilter = filter;
+  tabFilterPills.querySelectorAll('.filter-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn === pill);
+  });
+  applyTabsFilter();
+});
+
+// Wake all suspended tabs in current window (in background, keeping popup open)
+btnWakeAll?.addEventListener('click', async () => {
+  btnWakeAll.disabled = true;
+  const currentWindowId = _rawWindowTabs[0]?.windowId;
+  chrome.runtime.sendMessage({ action: 'wakeWindowTabs', windowId: currentWindowId }, async (response) => {
+    const woken = !chrome.runtime.lastError ? (response?.woken ?? 0) : 0;
+    if (woken > 0) {
+      showToast(I18n.t(woken === 1 ? 'toastOneTabWoken' : 'toastManyTabsWoken', { count: woken }));
+    }
+    await refreshTabState({ reloadStats: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Snooze / Temporary Pause controls
+// ---------------------------------------------------------------------------
+snoozeSelect?.addEventListener('change', () => {
+  const minutes = parseInt(snoozeSelect.value, 10);
+  if (!minutes || Number.isNaN(minutes)) return;
+  snoozeSelect.value = '';
+  chrome.runtime.sendMessage({ action: 'pauseAutoSuspend', minutes }, async (response) => {
+    const pausedUntil = !chrome.runtime.lastError && response?.pausedUntil
+      ? response.pausedUntil
+      : Date.now() + minutes * 60 * 1000;
+    _pausedUntil = pausedUntil;
+    updateStatusUI(_settings.enabled, _pausedUntil);
+    showToast(I18n.t('toastPaused', { time: formatTimerOptionLabel(minutes) }));
+    await refreshTabState();
+  });
+});
+
+btnResume?.addEventListener('click', () => {
+  chrome.runtime.sendMessage({ action: 'resumeAutoSuspend' }, async () => {
+    _pausedUntil = 0;
+    updateStatusUI(_settings.enabled, 0);
+    showToast(I18n.t('toastResumed'));
+    await refreshTabState();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -476,7 +712,8 @@ globalToggle.addEventListener('change', async () => {
   const enabled = globalToggle.checked;
   _settings.enabled = enabled;
   await chrome.storage.sync.set({ enabled });
-  updateStatusUI(enabled);
+  updateStatusUI(enabled, _pausedUntil);
+  await refreshTabState();
 });
 
 // ---------------------------------------------------------------------------
@@ -487,6 +724,7 @@ timerSelect.addEventListener('change', async () => {
   _settings.thresholdMinutes = thresholdMinutes;
   await chrome.storage.sync.set({ thresholdMinutes });
   showToast(I18n.t('toastTimerUpdated'));
+  await refreshTabState();
 });
 
 // ---------------------------------------------------------------------------
@@ -519,10 +757,10 @@ btnSettings.addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Apply i18n to timer options
+// Apply i18n to select options (timer & snooze)
 // ---------------------------------------------------------------------------
-function applyTimerI18n() {
-  timerSelect.querySelectorAll('option[data-i18n]').forEach((opt) => {
+function applySelectI18n(selectEl) {
+  selectEl?.querySelectorAll('option[data-i18n]').forEach((opt) => {
     const v = I18n.t(opt.getAttribute('data-i18n'));
     if (v) opt.textContent = v;
   });
@@ -541,11 +779,11 @@ async function toggleTabsManager() {
     const tabs = _rawWindowTabs.length > 0
       ? _rawWindowTabs
       : await chrome.tabs.query({ currentWindow: true });
-    const exemptKeys = tabs.map((t) => `exempt_tab_${t.id}`);
-    const exemptData = exemptKeys.length > 0
-      ? await chrome.storage.session.get(exemptKeys)
+    const sessionKeys = buildSessionKeys(tabs, null);
+    const sessionData = sessionKeys.length > 0
+      ? await chrome.storage.session.get(sessionKeys)
       : {};
-    buildWindowTabsDOM(tabs, exemptData);
+    buildWindowTabsDOM(tabs, sessionData);
   }
 }
 
@@ -567,18 +805,20 @@ tabSearchInput?.addEventListener('input', (e) => {
 // Initialize (2 parallel phases, zero Service Worker wake-up)
 // ---------------------------------------------------------------------------
 async function init() {
-  // Phase 1: Parallel read of settings, local UI state, current window tabs, and discarded count
-  const [settings, { popupTabsCollapsed = false }, windowTabs, discardedTabs] = await Promise.all([
+  // Phase 1: Parallel read of settings, local UI/pause state, tabs, discarded count, and system RAM
+  const [settings, localState, windowTabs, discardedTabs, memInfo] = await Promise.all([
     chrome.storage.sync.get(DEFAULT_SETTINGS),
-    chrome.storage.local.get('popupTabsCollapsed'),
+    chrome.storage.local.get(['popupTabsCollapsed', 'pausedUntil']),
     chrome.tabs.query({ currentWindow: true }),
-    chrome.tabs.query({ discarded: true })
+    chrome.tabs.query({ discarded: true }),
+    fetchSystemMemory()
   ]);
 
   _settings = settings;
   _compiledWhitelist = compileWhitelist(settings.whitelist, settings.whitelistUrls);
+  _pausedUntil = typeof localState.pausedUntil === 'number' ? localState.pausedUntil : 0;
   _rawWindowTabs = windowTabs;
-  _isCollapsed = Boolean(popupTabsCollapsed);
+  _isCollapsed = Boolean(localState.popupTabsCollapsed);
 
   if (_isCollapsed) {
     tabsManagerCard?.classList.add('collapsed');
@@ -586,28 +826,27 @@ async function init() {
   }
 
   const activeTab = windowTabs.find((t) => t.active) || null;
-  const exemptKeys = _isCollapsed
-    ? (activeTab ? [`exempt_tab_${activeTab.id}`] : [])
-    : windowTabs.map((t) => `exempt_tab_${t.id}`);
+  const sessionKeys = buildSessionKeys(windowTabs, activeTab);
 
-  // Phase 2: Parallel load of locale JSON + session exemptions
-  const [, exemptData] = await Promise.all([
+  // Phase 2: Parallel load of locale JSON + session timestamps/exemptions
+  const [, sessionData] = await Promise.all([
     I18n.init(settings.userLanguage),
-    exemptKeys.length > 0 ? chrome.storage.session.get(exemptKeys) : Promise.resolve({})
+    sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({})
   ]);
 
   I18n.apply();
-  applyTimerI18n();
+  applySelectI18n(timerSelect);
+  applySelectI18n(snoozeSelect);
 
   globalToggle.checked = settings.enabled;
-  updateStatusUI(settings.enabled);
+  updateStatusUI(settings.enabled, _pausedUntil);
 
   const thresholdMinutes = settings.thresholdMinutes;
   let opt = timerSelect.querySelector(`option[value="${thresholdMinutes}"]`);
   if (!opt) {
     opt = document.createElement('option');
     opt.value = String(thresholdMinutes);
-    opt.textContent = I18n.t('minutesShort', { min: thresholdMinutes });
+    opt.textContent = formatTimerOptionLabel(thresholdMinutes);
     timerSelect.appendChild(opt);
   }
   opt.selected = true;
@@ -617,11 +856,12 @@ async function init() {
     sessionSavedMB: discardedTabs.length * RAM_PER_TAB_MB
   });
 
-  renderCurrentTabRow(activeTab, exemptData);
+  renderSystemMemory(memInfo);
+  renderCurrentTabRow(activeTab, sessionData);
   updateTabsCountBadge(windowTabs);
 
   if (!_isCollapsed) {
-    buildWindowTabsDOM(windowTabs, exemptData);
+    buildWindowTabsDOM(windowTabs, sessionData);
   }
 }
 

@@ -8,7 +8,9 @@ const {
   isValidDomain,
   normalizeDomain,
   isValidUrl,
-  normalizeUrl
+  normalizeUrl,
+  calculateMemoryUsage,
+  getLocalDateKey
 } = globalThis.RamSaverUtils;
 
 // ---------------------------------------------------------------------------
@@ -17,10 +19,13 @@ const {
 const optEnable              = document.getElementById('opt-enable');
 const optTimer               = document.getElementById('opt-timer');
 const timerDisplay           = document.getElementById('timer-display');
+const timerPresets           = document.getElementById('timer-presets');
 const optNoAudio             = document.getElementById('opt-no-audio');
 const optNoPinned            = document.getElementById('opt-no-pinned');
 const optNoForms             = document.getElementById('opt-no-forms');
 const optNoGrouped           = document.getElementById('opt-no-grouped');
+const optNoOffline           = document.getElementById('opt-no-offline');
+const optNoMedia             = document.getElementById('opt-no-media');
 const optSuspendMin          = document.getElementById('opt-suspend-minimize');
 const optShowBadge           = document.getElementById('opt-show-badge');
 const optMarkTitle           = document.getElementById('opt-mark-title');
@@ -30,6 +35,10 @@ const optTabLimit            = document.getElementById('opt-tab-limit');
 const optTabLimitCount       = document.getElementById('opt-tab-limit-count');
 const tabLimitControl        = document.getElementById('tab-limit-control');
 const optAggressive          = document.getElementById('opt-aggressive');
+const optMemThreshold        = document.getElementById('opt-mem-threshold');
+const optMemThresholdPct     = document.getElementById('opt-mem-threshold-pct');
+const memThresholdControl    = document.getElementById('mem-threshold-control');
+const advSysRamHint          = document.getElementById('adv-sys-ram-hint');
 const domainInput            = document.getElementById('domain-input');
 const btnAddDomain           = document.getElementById('btn-add-domain');
 const domainError            = document.getElementById('domain-error');
@@ -40,8 +49,18 @@ const btnAddUrl              = document.getElementById('btn-add-url');
 const urlError               = document.getElementById('url-error');
 const whitelistUrlList       = document.getElementById('whitelist-url-list');
 const whitelistUrlEmp        = document.getElementById('whitelist-url-empty');
+const statsSysRamCard        = document.getElementById('stats-sys-ram-card');
+const statsSysRamDetail      = document.getElementById('stats-sys-ram-detail');
+const statsSysRamPct         = document.getElementById('stats-sys-ram-pct');
+const statsSysRamBar         = document.getElementById('stats-sys-ram-progressbar');
+const statsSysRamFill        = document.getElementById('stats-sys-ram-fill');
 const statTotalTabs          = document.getElementById('stat-total-tabs');
 const statTotalMb            = document.getElementById('stat-total-mb');
+const statBreakdown          = document.getElementById('stat-breakdown');
+const statSessionSummary     = document.getElementById('stat-session-summary');
+const statTodayTabs          = document.getElementById('stat-today-tabs');
+const statPeakTabs           = document.getElementById('stat-peak-tabs');
+const statPeakMb             = document.getElementById('stat-peak-mb');
 const statsEstimationNote    = document.getElementById('stats-estimation-note');
 const btnResetStats          = document.getElementById('btn-reset-stats');
 const brandVersion           = document.getElementById('brand-version');
@@ -74,6 +93,7 @@ function showSection(id, updateHash = true) {
     history.replaceState(null, '', `#${id}`);
   }
   if (id === 'stats') loadStats();
+  if (id === 'advanced') refreshAdvancedRamHint();
 }
 
 navItems.forEach((item) => {
@@ -90,14 +110,31 @@ function handleHash() {
 window.addEventListener('hashchange', handleHash);
 
 // ---------------------------------------------------------------------------
-// Slider
+// Slider & Extended Timer Presets (1 min – 12 hours)
 // ---------------------------------------------------------------------------
+function formatTimerBadge(minutes) {
+  if (minutes < 60) {
+    return I18n.t('minutesShort', { min: minutes });
+  }
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (mins === 0) {
+    return I18n.t('timeHoursCompact', { hours });
+  }
+  return I18n.t('timeHoursMinutesCompact', { hours, min: mins });
+}
+
 function updateSlider(val) {
   const min = parseInt(optTimer.min, 10);
   const max = parseInt(optTimer.max, 10);
-  const pct = ((val - min) / (max - min)) * 100;
+  const clamped = Math.max(min, Math.min(max, val));
+  const pct = ((clamped - min) / (max - min)) * 100;
   optTimer.style.setProperty('--fill', `${pct}%`);
-  timerDisplay.textContent = I18n.t('minutesShort', { min: val });
+  timerDisplay.textContent = formatTimerBadge(clamped);
+
+  timerPresets?.querySelectorAll('.preset-chip').forEach((chip) => {
+    chip.classList.toggle('active', Number(chip.dataset.minutes) === clamped);
+  });
 }
 
 optTimer.addEventListener('input', () => {
@@ -107,6 +144,17 @@ optTimer.addEventListener('input', () => {
 
 optTimer.addEventListener('change', async () => {
   await chrome.storage.sync.set({ thresholdMinutes: parseInt(optTimer.value, 10) });
+  showToast(I18n.t('toastTimerUpdated'));
+});
+
+timerPresets?.addEventListener('click', async (e) => {
+  const chip = e.target.closest('.preset-chip');
+  if (!chip) return;
+  const mins = parseInt(chip.dataset.minutes, 10);
+  if (!mins || Number.isNaN(mins)) return;
+  optTimer.value = String(mins);
+  updateSlider(mins);
+  await chrome.storage.sync.set({ thresholdMinutes: mins });
   showToast(I18n.t('toastTimerUpdated'));
 });
 
@@ -276,17 +324,117 @@ function makeToggle(el, key) {
 }
 
 // ---------------------------------------------------------------------------
-// Stats
+// System RAM & Stats
 // ---------------------------------------------------------------------------
+async function fetchSystemMemory() {
+  try {
+    if (!chrome.system?.memory?.getInfo) return null;
+    return await chrome.system.memory.getInfo();
+  } catch {
+    return null;
+  }
+}
+
+async function refreshAdvancedRamHint() {
+  if (!advSysRamHint) return;
+  const memInfo = await fetchSystemMemory();
+  const usage = calculateMemoryUsage(memInfo);
+  if (!usage) {
+    advSysRamHint.textContent = '';
+    return;
+  }
+  advSysRamHint.textContent = I18n.t('memoryCurrentHint', {
+    pct: usage.usedPercent,
+    used: usage.usedGB.toFixed(1),
+    total: usage.totalGB.toFixed(1)
+  });
+}
+
+function formatEstimatedRam(mb) {
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(1)} GB`;
+  }
+  return `${mb.toLocaleString()} MB`;
+}
+
 async function loadStats() {
-  const { totalSuspended = 0 } = await chrome.storage.local.get('totalSuspended');
+  const today = getLocalDateKey();
+  const [stored, discardedTabs, memInfo] = await Promise.all([
+    chrome.storage.local.get([
+      'totalSuspended',
+      'autoSuspendedTotal',
+      'manualSuspendedTotal',
+      'dailyStats',
+      'peakSuspendedTabs'
+    ]),
+    chrome.tabs.query({ discarded: true }).catch(() => []),
+    fetchSystemMemory()
+  ]);
+
+  const totalSuspended = stored.totalSuspended || 0;
+  const autoTotal = stored.autoSuspendedTotal || 0;
+  const manualTotal = stored.manualSuspendedTotal || 0;
+  const suspendedToday = stored.dailyStats && stored.dailyStats.date === today
+    ? (stored.dailyStats.count || 0)
+    : 0;
+  const sessionCount = discardedTabs.length;
+  const peakTabs = Math.max(stored.peakSuspendedTabs || 0, sessionCount);
+
   statTotalTabs.textContent = totalSuspended.toLocaleString();
-  statTotalMb.textContent = `${(totalSuspended * RAM_PER_TAB_MB).toLocaleString()} MB`;
+  statTotalMb.textContent = formatEstimatedRam(totalSuspended * RAM_PER_TAB_MB);
+  if (statBreakdown) {
+    statBreakdown.textContent = I18n.t('statsBreakdown', {
+      auto: autoTotal.toLocaleString(),
+      manual: manualTotal.toLocaleString()
+    });
+  }
+  if (statSessionSummary) {
+    statSessionSummary.textContent = I18n.t('statsSessionNow', {
+      tabs: sessionCount.toLocaleString(),
+      mb: (sessionCount * RAM_PER_TAB_MB).toLocaleString()
+    });
+  }
+  if (statTodayTabs) {
+    statTodayTabs.textContent = suspendedToday.toLocaleString();
+  }
+  if (statPeakTabs) {
+    statPeakTabs.textContent = peakTabs.toLocaleString();
+  }
+  if (statPeakMb) {
+    statPeakMb.textContent = formatEstimatedRam(peakTabs * RAM_PER_TAB_MB);
+  }
+
+  const usage = calculateMemoryUsage(memInfo);
+  if (statsSysRamCard && usage) {
+    statsSysRamCard.classList.remove('hidden');
+    statsSysRamPct.textContent = `${usage.usedPercent}%`;
+    statsSysRamDetail.textContent = I18n.t('systemRamDetail', {
+      used: usage.usedGB.toFixed(1),
+      total: usage.totalGB.toFixed(1),
+      free: usage.availableGB.toFixed(1)
+    });
+    statsSysRamFill.style.width = `${usage.usedPercent}%`;
+    statsSysRamFill.classList.remove('level-warn', 'level-high');
+    if (usage.usedPercent >= 85) {
+      statsSysRamFill.classList.add('level-high');
+    } else if (usage.usedPercent >= 70) {
+      statsSysRamFill.classList.add('level-warn');
+    }
+    statsSysRamBar?.setAttribute('aria-valuenow', String(usage.usedPercent));
+  } else {
+    statsSysRamCard?.classList.add('hidden');
+  }
 }
 
 btnResetStats.addEventListener('click', async () => {
   if (!confirm(I18n.t('confirmResetStats'))) return;
-  await chrome.storage.local.set({ totalSuspended: 0 });
+  await chrome.storage.local.set({
+    totalSuspended: 0,
+    autoSuspendedTotal: 0,
+    manualSuspendedTotal: 0,
+    dailyStats: { date: getLocalDateKey(), count: 0 },
+    peakSuspendedTabs: 0
+  });
   loadStats();
   showToast(I18n.t('toastStatsReset'));
 });
@@ -300,7 +448,7 @@ optLang.addEventListener('change', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Active tab limit — show/hide sub-control
+// Active tab limit & Smart RAM threshold — show/hide sub-controls
 // ---------------------------------------------------------------------------
 function updateTabLimitVisibility() {
   tabLimitControl.classList.toggle('hidden', !optTabLimit.checked);
@@ -316,6 +464,24 @@ optTabLimitCount.addEventListener('change', async () => {
   const count = Math.max(1, Math.min(100, parseInt(optTabLimitCount.value, 10) || 20));
   optTabLimitCount.value = count;
   await chrome.storage.sync.set({ activeTabLimitCount: count });
+  showToast(I18n.t('toastSaved'));
+});
+
+function updateMemThresholdVisibility() {
+  memThresholdControl?.classList.toggle('hidden', !optMemThreshold?.checked);
+}
+
+optMemThreshold?.addEventListener('change', async () => {
+  await chrome.storage.sync.set({ memoryThresholdEnabled: optMemThreshold.checked });
+  updateMemThresholdVisibility();
+  if (optMemThreshold.checked) refreshAdvancedRamHint();
+  showToast(I18n.t('toastSaved'));
+});
+
+optMemThresholdPct?.addEventListener('change', async () => {
+  const pct = Math.max(50, Math.min(95, parseInt(optMemThresholdPct.value, 10) || 80));
+  optMemThresholdPct.value = pct;
+  await chrome.storage.sync.set({ memoryThresholdPercent: pct });
   showToast(I18n.t('toastSaved'));
 });
 
@@ -363,18 +529,22 @@ async function init() {
   renderShortcuts(commands);
   handleHash();
 
-  optEnable.checked       = settings.enabled;
-  optNoAudio.checked      = settings.noSuspendAudio;
-  optNoPinned.checked     = settings.noSuspendPinned;
-  optNoForms.checked      = settings.noSuspendForms;
-  optNoGrouped.checked    = settings.noSuspendGrouped;
-  optSuspendMin.checked   = settings.suspendOnMinimize;
-  optShowBadge.checked    = settings.showBadge;
-  optMarkTitle.checked    = settings.markSuspendedTitle;
-  optLazy.checked         = settings.lazyLoadStartup;
-  optTabLimit.checked     = settings.activeTabLimit;
-  optTabLimitCount.value  = settings.activeTabLimitCount;
-  optAggressive.checked   = settings.aggressiveMode;
+  optEnable.checked        = settings.enabled;
+  optNoAudio.checked       = settings.noSuspendAudio;
+  optNoPinned.checked      = settings.noSuspendPinned;
+  optNoForms.checked       = settings.noSuspendForms;
+  optNoGrouped.checked     = settings.noSuspendGrouped;
+  if (optNoOffline) optNoOffline.checked = settings.noSuspendOffline;
+  if (optNoMedia) optNoMedia.checked = settings.noSuspendMedia;
+  optSuspendMin.checked    = settings.suspendOnMinimize;
+  optShowBadge.checked     = settings.showBadge;
+  optMarkTitle.checked     = settings.markSuspendedTitle;
+  optLazy.checked          = settings.lazyLoadStartup;
+  optTabLimit.checked      = settings.activeTabLimit;
+  optTabLimitCount.value   = settings.activeTabLimitCount;
+  optAggressive.checked    = settings.aggressiveMode;
+  if (optMemThreshold) optMemThreshold.checked = settings.memoryThresholdEnabled;
+  if (optMemThresholdPct) optMemThresholdPct.value = settings.memoryThresholdPercent;
 
   // Timer slider
   const mins = settings.thresholdMinutes;
@@ -385,8 +555,9 @@ async function init() {
   const langOpt = optLang.querySelector(`option[value="${settings.userLanguage}"]`);
   if (langOpt) langOpt.selected = true;
 
-  // Tab limit visibility
+  // Sub-control visibility
   updateTabLimitVisibility();
+  updateMemThresholdVisibility();
 
   // Wire up toggles
   makeToggle(optEnable, 'enabled');
@@ -394,6 +565,8 @@ async function init() {
   makeToggle(optNoPinned, 'noSuspendPinned');
   makeToggle(optNoForms, 'noSuspendForms');
   makeToggle(optNoGrouped, 'noSuspendGrouped');
+  if (optNoOffline) makeToggle(optNoOffline, 'noSuspendOffline');
+  if (optNoMedia) makeToggle(optNoMedia, 'noSuspendMedia');
   makeToggle(optSuspendMin, 'suspendOnMinimize');
   makeToggle(optShowBadge, 'showBadge');
   makeToggle(optMarkTitle, 'markSuspendedTitle');
