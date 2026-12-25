@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.1](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.0...v1.12.1) (2026-12-25)
+
+
+### Dependencies & Maintenance
+
+* **deps-dev:** update devDependencies and security overrides ([b09bf02](https://github.com/WSixx/chrome-ram-saver/commit/b09bf02299b6b51528578bc859a73b72e15a4853))
+
+
+### CI/CD & Tooling
+
+* **deps:** update GitHub Actions to latest releases ([6fd244b](https://github.com/WSixx/chrome-ram-saver/commit/6fd244b2e778d1d4bcd0a8be272e898113659ea1))
+* update Node.js to 26 Active LTS and require Node &gt;= 22 ([da0af64](https://github.com/WSixx/chrome-ram-saver/commit/da0af64410d711219455c35b5f791d426e9523fd))
+* update Node.js to 26 Active LTS and require Node &gt;= 22 ([8aecfd8](https://github.com/WSixx/chrome-ram-saver/commit/8aecfd8d6568b65f41a6e9230cfe4079777fea06))
+
 ## [1.12.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.11.0...v1.12.0) (2026-12-25)
 
 
