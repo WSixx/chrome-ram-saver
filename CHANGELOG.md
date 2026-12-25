@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.11.0...v1.12.0) (2026-12-25)
+
+
+### Features
+
+* add snooze, offline/media protection, live RAM monitor, tabs manager upgrades, and expanded stats ([7c457b0](https://github.com/WSixx/chrome-ram-saver/commit/7c457b03423b1cd995fd859e4f7b2e286d8f31e4))
+
+
+### Documentation
+
+* document branch-and-PR workflow for release-please ([6326541](https://github.com/WSixx/chrome-ram-saver/commit/63265411d5f1a3220d0f11a5bdd9c4462ef8b190))
+
+
+### CI/CD & Tooling
+
+* add Playwright E2E test job to GitHub Actions workflow ([1d275d9](https://github.com/WSixx/chrome-ram-saver/commit/1d275d9d6c3b40fc8fedd603dfe78ab3b92dd32a))
+
 ## [1.11.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.10.3...v1.11.0) (2026-11-21)
 
 
