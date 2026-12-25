@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.2](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.1...v1.12.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **security:** harden MV3 CSP, anti-fingerprinting, IPC auth, MAIN-world timeout, and sanitization ([8673d1a](https://github.com/WSixx/chrome-ram-saver/commit/8673d1a669119ca7e163dd192ad9f75622ca5a51))
+
+
+### Documentation
+
+* **security:** add SECURITY.md vulnerability disclosure policy ([9015604](https://github.com/WSixx/chrome-ram-saver/commit/90156049e4caedcc9dadf9f1fe109865bf4dc531))
+
+
+### CI/CD & Tooling
+
+* **security:** pin GitHub Actions to commit SHAs, enforce allowlist packaging, and add npm audit ([0da5127](https://github.com/WSixx/chrome-ram-saver/commit/0da512730eeffaed089dff3b24cdb23bbe4f8984))
+
 ## [1.12.1](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.0...v1.12.1) (2026-12-25)
 
 
