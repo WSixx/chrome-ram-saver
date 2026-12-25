@@ -82,6 +82,7 @@ function loadServiceWorker({
 
   const chromeMock = {
     runtime: {
+      id: 'test-id',
       getURL: jest.fn((p) => `chrome-extension://test-id/${p}`),
       onInstalled,
       onStartup,
@@ -186,9 +187,19 @@ function loadServiceWorker({
   vm.createContext(sandbox);
   vm.runInContext(SW_SOURCE, sandbox);
 
-  function sendMessage(message) {
+  function sendMessage(
+    message,
+    sender = { id: 'test-id', url: 'chrome-extension://test-id/popup/popup.html' }
+  ) {
     return new Promise((resolve) => {
-      onMessage.emit(message, {}, resolve);
+      let responded = false;
+      const returnsAsync = onMessage.emit(message, sender, (resp) => {
+        responded = true;
+        resolve(resp);
+      });
+      if (!responded && !returnsAsync.some(Boolean)) {
+        resolve(undefined);
+      }
     });
   }
 
@@ -352,5 +363,51 @@ describe('background/service-worker.js', () => {
       )
     );
     expect(sw.syncArea._data.whitelist).toEqual(['GitHub.COM', 'example.org']);
+  });
+
+  test('rejects IPC messages from untrusted senders (web tabs or foreign extensions)', async () => {
+    const sw = loadServiceWorker({
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://idle.example.com' },
+      ],
+    });
+
+    // Sender from a web tab (content script context)
+    const fromTab = await sw.sendMessage(
+      { action: 'suspendAll' },
+      { id: 'test-id', tab: { id: 1 }, url: 'https://evil.example.com' }
+    );
+    expect(fromTab).toBeUndefined();
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalled();
+
+    // Sender from a foreign extension ID
+    const fromForeign = await sw.sendMessage(
+      { action: 'pauseAutoSuspend', minutes: 60 },
+      { id: 'foreign-ext-id', url: 'chrome-extension://foreign-ext-id/popup.html' }
+    );
+    expect(fromForeign).toBeUndefined();
+    expect(sw.localArea.set).not.toHaveBeenCalled();
+  });
+
+  test('clamps extreme snooze minutes and rejects invalid tabId/windowId', async () => {
+    const sw = loadServiceWorker();
+
+    const pauseResp = await sw.sendMessage({ action: 'pauseAutoSuspend', minutes: Infinity });
+    expect(pauseResp.ok).toBe(true);
+    expect(Number.isFinite(pauseResp.pausedUntil)).toBe(true);
+    expect(pauseResp.pausedUntil - Date.now()).toBeLessThanOrEqual(31 * 60 * 1000);
+
+    const hugePause = await sw.sendMessage({ action: 'pauseAutoSuspend', minutes: 999999 });
+    expect(hugePause.ok).toBe(true);
+    expect(hugePause.pausedUntil - Date.now()).toBeLessThanOrEqual(shared.MAX_SNOOZE_MINUTES * 60 * 1000 + 1000);
+
+    const badTab = await sw.sendMessage({ action: 'suspendTab', tabId: -1 });
+    expect(badTab.ok).toBe(false);
+    expect(sw.chrome.tabs.get).not.toHaveBeenCalled();
+
+    const badWin = await sw.sendMessage({ action: 'wakeWindowTabs', windowId: 'bad' });
+    expect(badWin.woken).toBe(0);
+    expect(sw.chrome.tabs.reload).not.toHaveBeenCalled();
   });
 });

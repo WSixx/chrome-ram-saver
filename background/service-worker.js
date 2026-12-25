@@ -13,6 +13,8 @@ const {
   DIRTY_FORM_COOLDOWN_MS,
   ACTIVE_MEDIA_COOLDOWN_MS,
   MEMORY_RECHECK_DELAY_MS,
+  MAX_SNOOZE_MINUTES,
+  MAX_WHITELIST_ITEMS,
   DEFAULT_SETTINGS,
   extractHostname,
   normalizeDomain,
@@ -20,6 +22,7 @@ const {
   isPaused,
   isMemoryAboveThreshold,
   getLocalDateKey,
+  sanitizeSettings,
   compileWhitelist,
   findMatchingDomain,
   isTabEligible,
@@ -29,14 +32,19 @@ const {
 const SUPPORTED_LOCALES = ['en', 'pt_BR', 'es'];
 const SUSPEND_CONCURRENCY = 5;
 const FAVICON_ACK_TIMEOUT_MS = 800;
+const SCRIPT_INJECTION_TIMEOUT_MS = 1500;
 const BADGE_DEBOUNCE_MS = 150;
 const SESSION_REMOVE_DEBOUNCE_MS = 50;
 const ALARM_RESCHEDULE_DEBOUNCE_MS = 400;
 const BADGE_BG_COLOR = '#2563EB';
 const BADGE_PAUSED_BG_COLOR = '#D97706';
 
-const SUSPENDED_ICON_16_URL = chrome.runtime.getURL('icons/suspended16.png');
-const SUSPENDED_ICON_32_URL = chrome.runtime.getURL('icons/suspended32.png');
+function getSuspendedIconUrls() {
+  return {
+    icon16: chrome.runtime.getURL('icons/suspended16.png'),
+    icon32: chrome.runtime.getURL('icons/suspended32.png')
+  };
+}
 
 let isSuspending = false;
 let hasPrunedSessionThisLifetime = false;
@@ -85,7 +93,8 @@ async function getSettings() {
     const versionAtStart = settingsVersion;
     settingsLoadPromise = chrome.storage.sync
       .get(DEFAULT_SETTINGS)
-      .then((settings) => {
+      .then((raw) => {
+        const settings = sanitizeSettings(raw);
         if (versionAtStart === settingsVersion) {
           cachedSettings = settings;
           compiledWhitelist = compileWhitelist(settings.whitelist, settings.whitelistUrls);
@@ -230,6 +239,19 @@ function createFaviconAckWaiter(tabId) {
   });
 }
 
+function executeScriptWithTimeout(details, timeoutMs = SCRIPT_INJECTION_TIMEOUT_MS) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('executeScript timeout')), timeoutMs);
+  });
+  return Promise.race([
+    chrome.scripting.executeScript(details),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
 /**
  * Checks unsaved forms & active media/PiP (optional), applies visual suspended
  * indicators in a single MAIN-world injection, waits for Chrome's favicon
@@ -272,8 +294,9 @@ async function prepareAndDiscardTab(
   }
 
   discardingTabIds.add(tabId);
+  const { icon16, icon32 } = getSuspendedIconUrls();
   const alreadyHasSuspendedIcon =
-    tab.favIconUrl === SUSPENDED_ICON_16_URL || tab.favIconUrl === SUSPENDED_ICON_32_URL;
+    tab.favIconUrl === icon16 || tab.favIconUrl === icon32;
   let faviconAcknowledged = null;
 
   try {
@@ -283,10 +306,9 @@ async function prepareAndDiscardTab(
 
     let scriptResult = null;
     try {
-      // Single MAIN-world injection avoids creating a throwaway ISOLATED V8 context
-      // right before discarding the renderer process, and lets Chrome's favicon
-      // observer pick up <link> mutations from the main JS context.
-      const results = await chrome.scripting.executeScript({
+      // Single MAIN-world injection bounded by timeout avoids hanging on frozen tabs
+      // or hostile page getters, while letting Chrome's favicon observer detect <link> changes.
+      const results = await executeScriptWithTimeout({
         target: { tabId },
         world: 'MAIN',
         args: [
@@ -294,13 +316,13 @@ async function prepareAndDiscardTab(
           shouldCheckMedia,
           Boolean(settings.markSuspendedTitle),
           alreadyHasSuspendedIcon,
-          SUSPENDED_ICON_16_URL,
-          SUSPENDED_ICON_32_URL
+          icon16,
+          icon32
         ],
         func: (detectForms, detectMedia, markTitle, skipFavicon, iconUrl, icon32Url) => {
           if (detectForms) {
             const inputs = document.querySelectorAll(
-              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea'
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="file"]):not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])'
             );
             for (const input of inputs) {
               if (
@@ -373,9 +395,16 @@ async function prepareAndDiscardTab(
           return { aborted: false, reason: null, faviconChanged };
         }
       });
-      scriptResult = results?.[0]?.result ?? null;
+      const rawResult = results?.[0]?.result;
+      if (rawResult && typeof rawResult === 'object') {
+        scriptResult = {
+          aborted: rawResult.aborted === true,
+          reason: rawResult.reason === 'media' ? 'media' : (rawResult.reason === 'form' ? 'form' : null),
+          faviconChanged: rawResult.faviconChanged === true
+        };
+      }
     } catch {
-      // Restricted/uninjectable tab — proceed directly to discard
+      // Restricted, uninjectable, or hung tab — proceed directly to discard
       resolveFaviconAck(tabId, false);
     }
 
@@ -902,9 +931,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
   settingsVersion++;
   if (cachedSettings) {
+    const merged = { ...cachedSettings };
     for (const [key, { newValue }] of Object.entries(changes)) {
-      cachedSettings[key] = newValue !== undefined ? newValue : DEFAULT_SETTINGS[key];
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) continue;
+      merged[key] = newValue !== undefined ? newValue : DEFAULT_SETTINGS[key];
     }
+    cachedSettings = sanitizeSettings(merged);
     if (changes.whitelist || changes.whitelistUrls) {
       compiledWhitelist = compileWhitelist(
         cachedSettings.whitelist,
@@ -1079,9 +1111,25 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 // ---------------------------------------------------------------------------
-// Message handler
+// Message handler (strict sender authentication & payload validation)
 // ---------------------------------------------------------------------------
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+function isTrustedExtensionSender(sender) {
+  if (!sender || typeof sender !== 'object') return false;
+  if (sender.id !== chrome.runtime.id) return false;
+  if (sender.tab) return false;
+  const extOrigin = chrome.runtime.getURL('');
+  if (sender.url && (typeof sender.url !== 'string' || !sender.url.startsWith(extOrigin))) {
+    return false;
+  }
+  return true;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!isTrustedExtensionSender(sender)) return false;
+  if (!message || typeof message !== 'object' || typeof message.action !== 'string') {
+    return false;
+  }
+
   if (message.action === 'suspendAll') {
     suspendInactiveTabs(true, 'manual')
       .then(sendResponse)
@@ -1112,6 +1160,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message.action === 'suspendTab') {
+    if (!Number.isInteger(message.tabId) || message.tabId <= 0) {
+      sendResponse({ ok: false, error: 'invalid_tab_id' });
+      return false;
+    }
     chrome.tabs.get(message.tabId)
       .then((tab) => (tab ? suspendSingleTab(tab) : null))
       .then(() => sendResponse({ ok: true }))
@@ -1119,13 +1171,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message.action === 'wakeWindowTabs') {
+    const validWindowId =
+      message.windowId === undefined ||
+      (Number.isInteger(message.windowId) && message.windowId >= 0);
+    if (!validWindowId) {
+      sendResponse({ woken: 0, error: 'invalid_window_id' });
+      return false;
+    }
     wakeSuspendedTabsInWindow(message.windowId)
       .then(sendResponse)
       .catch((err) => sendResponse({ woken: 0, error: err?.message }));
     return true;
   }
   if (message.action === 'pauseAutoSuspend') {
-    const minutes = Math.max(1, Number(message.minutes) || 30);
+    const rawMinutes = Number(message.minutes);
+    const minutes = Number.isFinite(rawMinutes)
+      ? Math.max(1, Math.min(MAX_SNOOZE_MINUTES, Math.round(rawMinutes)))
+      : 30;
     const pausedUntil = Date.now() + minutes * 60 * 1000;
     cachedPausedUntil = pausedUntil;
     chrome.storage.local.set({ pausedUntil })
@@ -1264,12 +1326,17 @@ async function whitelistCurrentDomain(tab) {
   }
 
   const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
+  if (whitelist.length >= MAX_WHITELIST_ITEMS) return;
   const alreadyCovered = whitelist.some((entry) => {
     const normalized = normalizeDomain(entry);
     return normalized && (hostname === normalized || hostname.endsWith(`.${normalized}`));
   });
   if (!alreadyCovered) {
-    await chrome.storage.sync.set({ whitelist: [...whitelist, hostname] });
+    try {
+      await chrome.storage.sync.set({ whitelist: [...whitelist, hostname] });
+    } catch {
+      // Ignore sync storage quota errors
+    }
   }
 }
 

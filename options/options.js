@@ -5,10 +5,12 @@
 const {
   DEFAULT_SETTINGS,
   RAM_PER_TAB_MB,
+  MAX_WHITELIST_ITEMS,
   isValidDomain,
   normalizeDomain,
   isValidUrl,
   normalizeUrl,
+  sanitizeSettings,
   calculateMemoryUsage,
   getLocalDateKey
 } = globalThis.RamSaverUtils;
@@ -280,11 +282,20 @@ async function addDomain() {
   if (!isValidDomain(raw)) { domainError.textContent = I18n.t('invalidDomain'); return; }
   const domain = normalizeDomain(raw);
   const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
+  if (whitelist.length >= MAX_WHITELIST_ITEMS) {
+    domainError.textContent = I18n.t('invalidDomain');
+    return;
+  }
   if (whitelist.some((d) => d.toLowerCase() === domain)) {
     domainError.textContent = I18n.t('domainExists'); return;
   }
   const updated = [...whitelist, domain];
-  await chrome.storage.sync.set({ whitelist: updated });
+  try {
+    await chrome.storage.sync.set({ whitelist: updated });
+  } catch {
+    domainError.textContent = I18n.t('invalidDomain');
+    return;
+  }
   domainInput.value = '';
   renderWhitelist(updated);
   showToast(I18n.t('toastDomainAdded', { domain }));
@@ -303,11 +314,20 @@ async function addUrl() {
   if (!isValidUrl(raw)) { urlError.textContent = I18n.t('invalidUrl'); return; }
   const normalized = normalizeUrl(raw);
   const { whitelistUrls = [] } = await chrome.storage.sync.get('whitelistUrls');
+  if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) {
+    urlError.textContent = I18n.t('invalidUrl');
+    return;
+  }
   if (whitelistUrls.some((u) => normalizeUrl(u) === normalized)) {
     urlError.textContent = I18n.t('urlExists'); return;
   }
   const updated = [...whitelistUrls, normalized];
-  await chrome.storage.sync.set({ whitelistUrls: updated });
+  try {
+    await chrome.storage.sync.set({ whitelistUrls: updated });
+  } catch {
+    urlError.textContent = I18n.t('invalidUrl');
+    return;
+  }
   urlInput.value = '';
   renderUrlWhitelist(updated);
   showToast(I18n.t('toastUrlAdded'));
@@ -513,10 +533,11 @@ function loadVersion() {
 // Initialize (parallelized settings + commands, single sync.get)
 // ---------------------------------------------------------------------------
 async function init() {
-  const [settings, commands] = await Promise.all([
+  const [rawSettings, commands] = await Promise.all([
     chrome.storage.sync.get(DEFAULT_SETTINGS),
     chrome.commands?.getAll ? chrome.commands.getAll().catch(() => null) : Promise.resolve(null)
   ]);
+  const settings = sanitizeSettings(rawSettings);
 
   await I18n.init(settings.userLanguage);
   I18n.apply();

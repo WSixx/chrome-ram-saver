@@ -663,6 +663,14 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.stats-note-card {
+  margin-top: 4px;
+}
+
+.stats-note-text {
+  margin-bottom: 12px;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Buttons                                                                     */
 /* -------------------------------------------------------------------------- */
