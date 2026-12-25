@@ -87,7 +87,7 @@ ram-saver/
 
 ## Testing
 
-The project has two test suites. **Requires Node.js ≥ 20.19 (Node 22 LTS recommended).**
+The project has two test suites. **Requires Node.js ≥ 22 (Node 26 LTS recommended).**
 
 ### Setup
 

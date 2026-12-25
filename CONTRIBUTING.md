@@ -10,7 +10,7 @@ Thank you for your interest in contributing to **RAM Saver**! This is an open-so
 
 ## Prerequisites
 
-- **Node.js ≥ 20.19** (Node 22 LTS recommended)
+- **Node.js ≥ 22** (Node 26 LTS recommended)
 - **Google Chrome** or Chromium (for manual testing and Playwright E2E tests)
 
 ## Getting Started

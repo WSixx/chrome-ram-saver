@@ -33,7 +33,7 @@ Dev dependencies (`eslint`, `jest`, `@playwright/test`, `globals`) are strictly 
 
 ## Common Commands
 
-Requires **Node.js ≥ 20.19** (Node 22 LTS recommended).
+Requires **Node.js ≥ 22** (Node 26 LTS recommended).
 
 ```bash
 npm ci                 # Install dev dependencies
