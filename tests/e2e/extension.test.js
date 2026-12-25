@@ -71,10 +71,21 @@ test.describe('Popup', () => {
     await popup.close();
   });
 
-  test('renders the RAM Saver title', async () => {
+  test('renders the RAM Saver title without console or CSP errors', async () => {
+    const consoleErrors = [];
+    popup.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    popup.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    await popup.reload();
+    await popup.waitForLoadState('domcontentloaded');
+    await popup.waitForTimeout(300);
+
     const title = popup.locator('.header-title');
     await expect(title).toBeVisible();
     await expect(title).toHaveText('RAM Saver');
+    expect(consoleErrors).toEqual([]);
   });
 
   test('global toggle is visible and interactive', async () => {
@@ -416,10 +427,21 @@ test.describe('Options Page', () => {
   });
 
   // -- About section --
-  test('about section shows version', async () => {
+  test('about section shows version without CSP or console errors', async () => {
+    const consoleErrors = [];
+    options.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    options.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    await options.reload();
+    await options.waitForLoadState('domcontentloaded');
+    await options.waitForTimeout(300);
+
     await options.locator('.nav-item[data-section="about"]').click();
     const version = options.locator('#about-version');
     await expect(version).toBeVisible();
     await expect(version).toContainText(`v${manifest.version}`);
+    expect(consoleErrors).toEqual([]);
   });
 });

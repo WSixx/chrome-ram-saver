@@ -13,6 +13,12 @@
   const DIRTY_FORM_COOLDOWN_MS = 5 * 60 * 1000;
   const ACTIVE_MEDIA_COOLDOWN_MS = 5 * 60 * 1000;
   const MEMORY_RECHECK_DELAY_MS = 2 * 60 * 1000;
+  const MAX_URL_LENGTH = 2048;
+  const MAX_DOMAIN_LENGTH = 253;
+  const MAX_WHITELIST_ITEMS = 500;
+  const MAX_SNOOZE_MINUTES = 1440;
+  const MAX_DATA_FAVICON_LENGTH = 16384;
+  const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'en', 'pt_BR', 'es']);
   const TIMER_PRESETS_MINUTES = Object.freeze([2, 5, 10, 15, 30, 60, 120, 240, 480, 720]);
   const SNOOZE_PRESETS_MINUTES = Object.freeze([30, 60, 120, 240]);
   const SYSTEM_URL_PREFIXES = Object.freeze([
@@ -112,18 +118,222 @@
   }
 
   /**
-   * Returns true if the string is a valid http/https URL.
+   * Returns true if the string is a valid http/https URL without embedded credentials.
    * @param {string} u
    * @returns {boolean}
    */
   function isValidUrl(u) {
     if (typeof u !== 'string') return false;
+    const trimmed = u.trim();
+    if (!trimmed || trimmed.length > MAX_URL_LENGTH) return false;
     try {
-      const p = new URL(u.trim());
-      return p.protocol === 'https:' || p.protocol === 'http:';
+      const p = new URL(trimmed);
+      if (p.protocol !== 'https:' && p.protocol !== 'http:') return false;
+      if (p.username || p.password) return false;
+      return true;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Returns true if a hostname resolves syntactically to localhost, private RFC1918,
+   * loopback, link-local, CGNAT, or non-public internal host formats.
+   * Used to prevent local network probing (SSRF) when loading untrusted remote favicons.
+   * @param {string} hostname
+   * @returns {boolean}
+   */
+  function isPrivateOrLocalHost(hostname) {
+    if (typeof hostname !== 'string' || !hostname) return true;
+    const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!h) return true;
+
+    if (
+      h === 'localhost' ||
+      h.endsWith('.localhost') ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal')
+    ) {
+      return true;
+    }
+
+    // IPv6 literals (loopback ::1, unspecified ::, unique local fc00::/7, link-local fe80::/10, v4-mapped)
+    if (h.includes(':')) {
+      if (h === '::1' || h === '::' || h === '0:0:0:0:0:0:0:1' || h === '0:0:0:0:0:0:0:0') {
+        return true;
+      }
+      if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(h)) return true;
+      if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
+      if (h.startsWith('::ffff:')) {
+        const mapped = h.slice(7);
+        return isPrivateOrLocalHost(mapped);
+      }
+      return true; // Reject raw IPv6 literals for external favicon fetches
+    }
+
+    // Numeric / hex / octal single-label IP shorthands (e.g. 2130706433, 0x7f000001)
+    if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
+
+    // Dotted IPv4 addresses
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (ipv4Match) {
+      const a = Number(ipv4Match[1]);
+      const b = Number(ipv4Match[2]);
+      const c = Number(ipv4Match[3]);
+      const d = Number(ipv4Match[4]);
+      if (a > 255 || b > 255 || c > 255 || d > 255) return true;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      if (a >= 224) return true; // Multicast & reserved
+    }
+
+    return false;
+  }
+
+  /**
+   * Sanitizes a tab's untrusted favIconUrl before assigning to <img src> in extension UI.
+   * Permits only own-extension URLs, small raster data:image URIs (<= 16 KB), or public
+   * HTTPS URLs without credentials or private/loopback hosts. Returns '' if unsafe.
+   * @param {string|null|undefined} rawUrl
+   * @param {string} [extensionOrigin='']
+   * @returns {string}
+   */
+  function sanitizeFaviconUrl(rawUrl, extensionOrigin = '') {
+    if (typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+
+    if (extensionOrigin && trimmed.startsWith(extensionOrigin)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'chrome-extension:' && parsed.href.startsWith(extensionOrigin)) {
+          return parsed.href;
+        }
+      } catch {
+        return '';
+      }
+      return '';
+    }
+
+    if (trimmed.startsWith('data:')) {
+      if (trimmed.length > MAX_DATA_FAVICON_LENGTH) return '';
+      if (
+        /^data:image\/(?:png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon|bmp|avif);base64,[A-Za-z0-9+/=]+$/i.test(
+          trimmed
+        )
+      ) {
+        return trimmed;
+      }
+      return '';
+    }
+
+    if (trimmed.length > MAX_URL_LENGTH) return '';
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return '';
+      if (parsed.username || parsed.password) return '';
+      if (isPrivateOrLocalHost(parsed.hostname)) return '';
+      return parsed.href;
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Returns a strictly validated, schema-clean copy of extension settings containing
+   * only known DEFAULT_SETTINGS keys with bounded types and ranges.
+   * @param {object|null|undefined} raw
+   * @returns {object}
+   */
+  function sanitizeSettings(raw) {
+    const clean = { ...DEFAULT_SETTINGS };
+    if (!raw || typeof raw !== 'object') return clean;
+
+    const boolKeys = [
+      'enabled',
+      'noSuspendAudio',
+      'noSuspendPinned',
+      'noSuspendForms',
+      'noSuspendGrouped',
+      'noSuspendOffline',
+      'noSuspendMedia',
+      'suspendOnMinimize',
+      'lazyLoadStartup',
+      'activeTabLimit',
+      'aggressiveMode',
+      'memoryThresholdEnabled',
+      'showBadge',
+      'markSuspendedTitle'
+    ];
+    for (let i = 0; i < boolKeys.length; i++) {
+      const key = boolKeys[i];
+      if (typeof raw[key] === 'boolean') {
+        clean[key] = raw[key];
+      }
+    }
+
+    const clampInt = (val, min, max, fallback) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, Math.round(n)));
+    };
+
+    clean.thresholdMinutes = clampInt(
+      raw.thresholdMinutes,
+      1,
+      MAX_SNOOZE_MINUTES,
+      DEFAULT_SETTINGS.thresholdMinutes
+    );
+    clean.activeTabLimitCount = clampInt(
+      raw.activeTabLimitCount,
+      1,
+      500,
+      DEFAULT_SETTINGS.activeTabLimitCount
+    );
+    clean.memoryThresholdPercent = clampInt(
+      raw.memoryThresholdPercent,
+      50,
+      95,
+      DEFAULT_SETTINGS.memoryThresholdPercent
+    );
+
+    if (typeof raw.userLanguage === 'string' && SUPPORTED_LANGUAGES.includes(raw.userLanguage)) {
+      clean.userLanguage = raw.userLanguage;
+    }
+
+    if (Array.isArray(raw.whitelist)) {
+      const sanitizedDomains = [];
+      for (let i = 0; i < raw.whitelist.length && sanitizedDomains.length < MAX_WHITELIST_ITEMS; i++) {
+        const item = raw.whitelist[i];
+        if (typeof item === 'string') {
+          const trimmed = item.trim();
+          if (trimmed && trimmed.length <= MAX_DOMAIN_LENGTH) {
+            sanitizedDomains.push(trimmed);
+          }
+        }
+      }
+      clean.whitelist = sanitizedDomains;
+    }
+
+    if (Array.isArray(raw.whitelistUrls)) {
+      const sanitizedUrls = [];
+      for (let i = 0; i < raw.whitelistUrls.length && sanitizedUrls.length < MAX_WHITELIST_ITEMS; i++) {
+        const item = raw.whitelistUrls[i];
+        if (typeof item === 'string') {
+          const trimmed = item.trim();
+          if (trimmed && trimmed.length <= MAX_URL_LENGTH) {
+            sanitizedUrls.push(trimmed);
+          }
+        }
+      }
+      clean.whitelistUrls = sanitizedUrls;
+    }
+
+    return clean;
   }
 
   /**
@@ -667,6 +877,12 @@
     DIRTY_FORM_COOLDOWN_MS,
     ACTIVE_MEDIA_COOLDOWN_MS,
     MEMORY_RECHECK_DELAY_MS,
+    MAX_URL_LENGTH,
+    MAX_DOMAIN_LENGTH,
+    MAX_WHITELIST_ITEMS,
+    MAX_SNOOZE_MINUTES,
+    MAX_DATA_FAVICON_LENGTH,
+    SUPPORTED_LANGUAGES,
     TIMER_PRESETS_MINUTES,
     SNOOZE_PRESETS_MINUTES,
     SYSTEM_URL_PREFIXES,
@@ -676,6 +892,9 @@
     extractHostname,
     isValidDomain,
     isValidUrl,
+    isPrivateOrLocalHost,
+    sanitizeFaviconUrl,
+    sanitizeSettings,
     isSystemUrl,
     isTabInGroup,
     isPaused,

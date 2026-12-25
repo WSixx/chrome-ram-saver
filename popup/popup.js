@@ -5,18 +5,23 @@
 const {
   DEFAULT_SETTINGS,
   RAM_PER_TAB_MB,
+  MAX_WHITELIST_ITEMS,
   normalizeUrl,
   extractHostname,
   isSystemUrl,
   isPaused,
   getRemainingPauseMs,
   calculateMemoryUsage,
+  sanitizeFaviconUrl,
+  sanitizeSettings,
   compileWhitelist,
   findMatchingDomain,
   findMatchingUrl,
   getTabImmunityReason,
   getTabRemainingMs
 } = globalThis.RamSaverUtils;
+
+const EXTENSION_ORIGIN = chrome.runtime.getURL('');
 
 // ---------------------------------------------------------------------------
 // DOM refs
@@ -377,7 +382,8 @@ function buildWindowTabsDOM(tabs, sessionData) {
     fav.className = 'tab-favicon';
     fav.loading = 'lazy';
     fav.decoding = 'async';
-    fav.src = tab.favIconUrl || '../icons/icon16.png';
+    fav.referrerPolicy = 'no-referrer';
+    fav.src = sanitizeFaviconUrl(tab.favIconUrl, EXTENSION_ORIGIN) || '../icons/icon16.png';
     fav.onerror = () => {
       fav.onerror = null;
       fav.src = '../icons/icon16.png';
@@ -506,8 +512,8 @@ async function refreshTabState({ reloadSettings = false, reloadStats = false } =
 
     _rawWindowTabs = windowTabs;
     if (reloadSettings) {
-      _settings = settings;
-      _compiledWhitelist = compileWhitelist(settings.whitelist, settings.whitelistUrls);
+      _settings = sanitizeSettings(settings);
+      _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
     }
 
     if (discardedTabs) {
@@ -645,6 +651,7 @@ btnWlDomain.addEventListener('click', async () => {
 
   let updated;
   if (isAdding) {
+    if (whitelist.length >= MAX_WHITELIST_ITEMS) return;
     updated = whitelist.some((d) => d.toLowerCase() === _currentHostname)
       ? whitelist
       : [...whitelist, _currentHostname];
@@ -652,7 +659,11 @@ btnWlDomain.addEventListener('click', async () => {
     updated = whitelist.filter((d) => d !== targetDomain && d.toLowerCase() !== _currentHostname);
   }
 
-  await chrome.storage.sync.set({ whitelist: updated });
+  try {
+    await chrome.storage.sync.set({ whitelist: updated });
+  } catch {
+    return;
+  }
   _settings.whitelist = updated;
   _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
   await refreshTabState();
@@ -672,6 +683,7 @@ btnWlUrl.addEventListener('click', async () => {
 
   let updated;
   if (isAdding) {
+    if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) return;
     updated = whitelistUrls.includes(_currentNormalizedUrl)
       ? whitelistUrls
       : [...whitelistUrls, _currentNormalizedUrl];
@@ -679,7 +691,11 @@ btnWlUrl.addEventListener('click', async () => {
     updated = whitelistUrls.filter((u) => u !== targetUrl && u !== _currentNormalizedUrl);
   }
 
-  await chrome.storage.sync.set({ whitelistUrls: updated });
+  try {
+    await chrome.storage.sync.set({ whitelistUrls: updated });
+  } catch {
+    return;
+  }
   _settings.whitelistUrls = updated;
   _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
   await refreshTabState();
@@ -814,8 +830,8 @@ async function init() {
     fetchSystemMemory()
   ]);
 
-  _settings = settings;
-  _compiledWhitelist = compileWhitelist(settings.whitelist, settings.whitelistUrls);
+  _settings = sanitizeSettings(settings);
+  _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
   _pausedUntil = typeof localState.pausedUntil === 'number' ? localState.pausedUntil : 0;
   _rawWindowTabs = windowTabs;
   _isCollapsed = Boolean(localState.popupTabsCollapsed);

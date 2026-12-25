@@ -13,7 +13,7 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
-      - uses: googleapis/release-please-action@v5.0.4
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           config-file: release-please-config.json
@@ -21,43 +21,40 @@ jobs:
 
       # -----------------------------------------------------------------------
       # When a release is published upon merging the Release PR:
-      # Package the extension zip and upload it as a release asset
+      # Package ONLY runtime extension files (allowlist) and upload zip + SHA-256
       # -----------------------------------------------------------------------
       - name: Checkout code
         if: ${{ steps.release.outputs.release_created }}
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Package extension zip & Calculate SHA-256
         if: ${{ steps.release.outputs.release_created }}
+        env:
+          TAG: ${{ steps.release.outputs.tag_name }}
         run: |
-          TAG="${{ steps.release.outputs.tag_name }}"
-          ZIP_NAME="ram-saver-$TAG.zip"
-          zip -r "$ZIP_NAME" . \
-            --exclude "*.git*" \
-            --exclude "node_modules/*" \
-            --exclude "tests/*" \
-            --exclude "scripts/*" \
-            --exclude "coverage/*" \
-            --exclude "playwright-report/*" \
-            --exclude ".github/*" \
-            --exclude "*.tmp*" \
-            --exclude "package.json" \
-            --exclude "package-lock.json" \
-            --exclude "jest.config.js" \
-            --exclude "playwright.config.js" \
-            --exclude "generate-icons.ps1" \
-            --exclude "*.md" \
-            --exclude "release-please-config.json" \
-            --exclude ".release-please-manifest.json" \
-            --exclude "eslint.config.mjs"
+          ZIP_NAME="ram-saver-${TAG}.zip"
+          CHECKSUM_FILE="${ZIP_NAME}.sha256"
+          zip -r "$ZIP_NAME" \
+            manifest.json \
+            background \
+            popup \
+            options \
+            utils \
+            _locales \
+            icons
+          sha256sum "$ZIP_NAME" > "$CHECKSUM_FILE"
+          SHA256=$(awk '{print $1}' "$CHECKSUM_FILE")
           echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
-          SHA256=$(sha256sum "$ZIP_NAME" | awk '{print $1}')
+          echo "CHECKSUM_FILE=$CHECKSUM_FILE" >> "$GITHUB_ENV"
           echo "ZIP_SHA256=$SHA256" >> "$GITHUB_ENV"
           echo "📦 Created $ZIP_NAME (SHA-256: $SHA256)"
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         if: ${{ steps.release.outputs.release_created }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag_name }}
         run: |
-          gh release upload "${{ steps.release.outputs.tag_name }}" "${{ env.ZIP_NAME }}" --clobber
+          gh release upload "$TAG" "$ZIP_NAME" "$CHECKSUM_FILE" --clobber
