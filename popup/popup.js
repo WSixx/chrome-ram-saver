@@ -75,6 +75,17 @@ const btnWakeAll        = document.getElementById('btn-wake-all');
 const tabFilterPills    = document.getElementById('tab-filter-pills');
 const tabsList          = document.getElementById('tabs-list');
 const tabsEmpty         = document.getElementById('tabs-empty');
+const tabItemTemplate   = document.getElementById('tab-item-template');
+
+// Apply synchronous localStorage hint before first paint to prevent layout shift
+try {
+  if (localStorage.getItem('popupTabsCollapsed') === '1') {
+    tabsManagerCard?.classList.add('collapsed');
+    tabsManagerHeader?.setAttribute('aria-expanded', 'false');
+  }
+} catch {
+  // Ignore storage restrictions
+}
 
 // Cached popup state
 let _settings = { ...DEFAULT_SETTINGS };
@@ -339,6 +350,7 @@ function buildWindowTabsDOM(tabs, sessionData) {
   const labelSuspend = I18n.t('actionSuspend');
 
   const fragment = document.createDocumentFragment();
+  const templateRoot = tabItemTemplate?.content?.firstElementChild || null;
   _windowTabs = new Array(tabs.length);
 
   for (let i = 0; i < tabs.length; i++) {
@@ -389,89 +401,101 @@ function buildWindowTabsDOM(tabs, sessionData) {
     const titleText = tab.title || labelUntitled;
     const urlText = tab.url || '';
 
-    const item = document.createElement('div');
-    item.className = tab.active ? 'tab-item active-tab' : 'tab-item';
+    let item;
+    let fav;
+    let titleEl;
+    let domainEl;
+    let cd;
+    let pill;
+    let actionBtn;
+
+    if (templateRoot) {
+      // Fast path: single C++ cloneNode(true) + zero-selector child traversal
+      item = templateRoot.cloneNode(true);
+      const info = item.firstElementChild;
+      fav = info.firstElementChild;
+      const textWrap = fav.nextElementSibling;
+      titleEl = textWrap.firstElementChild;
+      domainEl = titleEl.nextElementSibling;
+      const meta = info.nextElementSibling;
+      cd = meta.firstElementChild;
+      pill = cd.nextElementSibling;
+      actionBtn = pill.nextElementSibling;
+    } else {
+      item = document.createElement('div');
+      item.className = 'tab-item';
+      const info = document.createElement('div');
+      info.className = 'tab-info';
+      fav = document.createElement('img');
+      fav.className = 'tab-favicon';
+      fav.loading = 'lazy';
+      fav.decoding = 'async';
+      fav.referrerPolicy = 'no-referrer';
+      const textWrap = document.createElement('div');
+      textWrap.className = 'tab-text-wrap';
+      titleEl = document.createElement('span');
+      titleEl.className = 'tab-title';
+      domainEl = document.createElement('span');
+      domainEl.className = 'tab-domain';
+      textWrap.appendChild(titleEl);
+      textWrap.appendChild(domainEl);
+      info.appendChild(fav);
+      info.appendChild(textWrap);
+      item.appendChild(info);
+      const meta = document.createElement('div');
+      meta.className = 'tab-meta';
+      cd = document.createElement('span');
+      cd.className = 'tab-countdown hidden';
+      pill = document.createElement('span');
+      actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'btn-tab-action hidden';
+      meta.appendChild(cd);
+      meta.appendChild(pill);
+      meta.appendChild(actionBtn);
+      item.appendChild(meta);
+    }
+
+    if (tab.active) item.className = 'tab-item active-tab';
     item.dataset.tabId = String(tab.id);
     item.dataset.discarded = tab.discarded ? 'true' : 'false';
 
-    // Left info
-    const info = document.createElement('div');
-    info.className = 'tab-info';
-
-    const fav = document.createElement('img');
-    fav.className = 'tab-favicon';
-    fav.loading = 'lazy';
-    fav.decoding = 'async';
-    fav.referrerPolicy = 'no-referrer';
     fav.src = getLocalFaviconUrl(tab);
-    fav.onerror = () => {
-      fav.onerror = null;
-      fav.src = '../icons/icon16.png';
-    };
-    info.appendChild(fav);
-
-    const textWrap = document.createElement('div');
-    textWrap.className = 'tab-text-wrap';
-
-    const titleEl = document.createElement('span');
-    titleEl.className = 'tab-title';
     titleEl.textContent = titleText;
     titleEl.title = titleText;
-    textWrap.appendChild(titleEl);
-
-    const domainEl = document.createElement('span');
-    domainEl.className = 'tab-domain';
-    domainEl.textContent = `${hostname}${domainSuffix}`;
-    textWrap.appendChild(domainEl);
-
-    info.appendChild(textWrap);
-    item.appendChild(info);
-
-    // Right meta: optional countdown + status pill + quick action button
-    const meta = document.createElement('div');
-    meta.className = 'tab-meta';
+    domainEl.textContent = domainSuffix ? `${hostname}${domainSuffix}` : hostname;
 
     if (countdownText) {
-      const cd = document.createElement('span');
       cd.className = 'tab-countdown';
       cd.textContent = countdownText;
       cd.title = I18n.t('tabCountdownTitle', { time: countdownText });
-      meta.appendChild(cd);
     }
 
-    const pill = document.createElement('span');
     pill.className = `tab-status-pill ${statusClass}`;
     pill.textContent = statusLabel;
     if (pillTooltip) pill.title = pillTooltip;
-    meta.appendChild(pill);
 
     if (tab.discarded) {
-      const btnWake = document.createElement('button');
-      btnWake.type = 'button';
-      btnWake.className = 'btn-tab-action';
-      btnWake.dataset.action = 'wake';
-      btnWake.title = labelWake;
-      btnWake.setAttribute('aria-label', labelWake);
-      btnWake.textContent = '🔄';
-      meta.appendChild(btnWake);
+      actionBtn.className = 'btn-tab-action';
+      actionBtn.dataset.action = 'wake';
+      actionBtn.title = labelWake;
+      actionBtn.setAttribute('aria-label', labelWake);
+      actionBtn.textContent = '🔄';
     } else if (!tab.active && !isSystemUrl(tab.url)) {
-      const btnSuspend = document.createElement('button');
-      btnSuspend.type = 'button';
-      btnSuspend.className = 'btn-tab-action';
-      btnSuspend.dataset.action = 'suspend';
-      btnSuspend.title = labelSuspend;
-      btnSuspend.setAttribute('aria-label', labelSuspend);
-      btnSuspend.textContent = '💤';
-      meta.appendChild(btnSuspend);
+      actionBtn.className = 'btn-tab-action';
+      actionBtn.dataset.action = 'suspend';
+      actionBtn.title = labelSuspend;
+      actionBtn.setAttribute('aria-label', labelSuspend);
+      actionBtn.textContent = '💤';
     }
 
-    item.appendChild(meta);
     fragment.appendChild(item);
 
     _windowTabs[i] = {
       el: item,
       category: statusCategory,
       isLoaded: !tab.discarded,
+      hidden: false,
       searchText: `${titleText}\n${hostname}\n${urlText}`.toLowerCase()
     };
   }
@@ -497,9 +521,12 @@ function applyTabsFilter() {
       matchesStatus = entry.category === 'immune';
     }
     const matchesText = !q || entry.searchText.includes(q);
-    const matches = matchesStatus && matchesText;
-    entry.el.classList.toggle('hidden', !matches);
-    if (matches) visibleCount++;
+    const shouldHide = !(matchesStatus && matchesText);
+    if (entry.hidden !== shouldHide) {
+      entry.hidden = shouldHide;
+      entry.el.classList.toggle('hidden', shouldHide);
+    }
+    if (!shouldHide) visibleCount++;
   }
 
   tabsEmpty?.classList.toggle('hidden', visibleCount > 0);
@@ -565,6 +592,15 @@ async function refreshTabState({ reloadSettings = false, reloadStats = false } =
     console.error('Error refreshing tabs state:', err);
   }
 }
+
+// Single delegated capture-phase error listener for all tab favicons (zero per-row closures)
+tabsList?.addEventListener('error', (e) => {
+  const target = e.target;
+  if (target && target.tagName === 'IMG' && !target.dataset.fallbackApplied) {
+    target.dataset.fallbackApplied = '1';
+    target.src = '../icons/icon16.png';
+  }
+}, true);
 
 // Single delegated click listener for all tab rows and action buttons
 tabsList?.addEventListener('click', async (e) => {
@@ -809,6 +845,11 @@ async function toggleTabsManager() {
   tabsManagerCard?.classList.toggle('collapsed');
   _isCollapsed = Boolean(tabsManagerCard?.classList.contains('collapsed'));
   tabsManagerHeader?.setAttribute('aria-expanded', String(!_isCollapsed));
+  try {
+    localStorage.setItem('popupTabsCollapsed', _isCollapsed ? '1' : '0');
+  } catch {
+    // Ignore storage restrictions
+  }
   chrome.storage.local.set({ popupTabsCollapsed: _isCollapsed }).catch(() => {});
 
   if (!_isCollapsed && !_tabsRendered) {
@@ -855,11 +896,14 @@ async function init() {
   _pausedUntil = typeof localState.pausedUntil === 'number' ? localState.pausedUntil : 0;
   _rawWindowTabs = windowTabs;
   _isCollapsed = Boolean(localState.popupTabsCollapsed);
-
-  if (_isCollapsed) {
-    tabsManagerCard?.classList.add('collapsed');
-    tabsManagerHeader?.setAttribute('aria-expanded', 'false');
+  try {
+    localStorage.setItem('popupTabsCollapsed', _isCollapsed ? '1' : '0');
+  } catch {
+    // Ignore storage restrictions
   }
+
+  tabsManagerCard?.classList.toggle('collapsed', _isCollapsed);
+  tabsManagerHeader?.setAttribute('aria-expanded', String(!_isCollapsed));
 
   const activeTab = windowTabs.find((t) => t.active) || null;
   const sessionKeys = buildSessionKeys(windowTabs, activeTab);

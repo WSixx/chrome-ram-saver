@@ -56,13 +56,196 @@
     markSuspendedTitle: true
   });
 
+  // Pre-allocated frozen result singletons for isTabEligible (zero heap allocation)
+  const RES_OK = Object.freeze({ eligible: true, reason: 'ok' });
+  const RES_INVALID_TAB = Object.freeze({ eligible: false, reason: 'invalid_tab' });
+  const RES_ACTIVE = Object.freeze({ eligible: false, reason: 'active' });
+  const RES_ALREADY_DISCARDED = Object.freeze({ eligible: false, reason: 'already_discarded' });
+  const RES_TAB_EXEMPT = Object.freeze({ eligible: false, reason: 'tab_exempt' });
+  const RES_PAUSED = Object.freeze({ eligible: false, reason: 'paused' });
+  const RES_OFFLINE = Object.freeze({ eligible: false, reason: 'offline' });
+  const RES_MEMORY_BELOW_THRESHOLD = Object.freeze({ eligible: false, reason: 'memory_below_threshold' });
+  const RES_PINNED = Object.freeze({ eligible: false, reason: 'pinned' });
+  const RES_AUDIBLE = Object.freeze({ eligible: false, reason: 'audible' });
+  const RES_UNSAVED_FORM = Object.freeze({ eligible: false, reason: 'unsaved_form' });
+  const RES_ACTIVE_MEDIA = Object.freeze({ eligible: false, reason: 'active_media' });
+  const RES_GROUPED = Object.freeze({ eligible: false, reason: 'grouped' });
+  const RES_NO_URL = Object.freeze({ eligible: false, reason: 'no_url' });
+  const RES_SYSTEM_URL = Object.freeze({ eligible: false, reason: 'system_url' });
+  const RES_DOMAIN_WHITELISTED = Object.freeze({ eligible: false, reason: 'domain_whitelisted' });
+  const RES_URL_WHITELISTED = Object.freeze({ eligible: false, reason: 'url_whitelisted' });
+  const RES_NOT_YET_INACTIVE = Object.freeze({ eligible: false, reason: 'not_yet_inactive' });
+
+  // Reusable scratch object for zero-allocation fast ASCII HTTP(S) URL parsing.
+  // Safe in single-threaded JS as long as callers consume fields synchronously.
+  const _fastUrl = {
+    schemeLen: 0,
+    hostStart: 0,
+    hostEnd: 0,
+    authEnd: 0,
+    pathEnd: 0,
+    hasUpper: false,
+    isDefaultPort: false
+  };
+
+  /**
+   * Low-level ASCII fast-path parser for canonical http:// and https:// URLs.
+   * Populates `_fastUrl` with index boundaries and returns true on success,
+   * or false to signal fallback to WHATWG `new URL()` for edge cases
+   * (userinfo, IPv6 brackets, non-ASCII/IDNA, percent-encoded hosts, dot-segments,
+   * backslashes, or non-http schemes).
+   * @param {string} url
+   * @returns {boolean}
+   */
+  function fastScanHttpUrl(url) {
+    const len = url.length;
+    if (len < 8) return false;
+    // Leading or trailing whitespace -> fallback
+    if (url.charCodeAt(0) <= 32 || url.charCodeAt(len - 1) <= 32) return false;
+
+    let schemeLen = 0;
+    let isHttps = false;
+    const c0 = url.charCodeAt(0);
+    if (c0 === 104) { // 'h'
+      if (
+        url.charCodeAt(1) === 116 && // 't'
+        url.charCodeAt(2) === 116 && // 't'
+        url.charCodeAt(3) === 112    // 'p'
+      ) {
+        const c4 = url.charCodeAt(4);
+        if (
+          c4 === 115 && // 's'
+          url.charCodeAt(5) === 58 && // ':'
+          url.charCodeAt(6) === 47 && // '/'
+          url.charCodeAt(7) === 47    // '/'
+        ) {
+          schemeLen = 8;
+          isHttps = true;
+        } else if (
+          c4 === 58 && // ':'
+          url.charCodeAt(5) === 47 && // '/'
+          url.charCodeAt(6) === 47    // '/'
+        ) {
+          schemeLen = 7;
+        } else {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    } else {
+      return false;
+    }
+
+    let i = schemeLen;
+    let colonIdx = -1;
+    let hasUpper = false;
+
+    while (i < len) {
+      const ch = url.charCodeAt(i);
+      if (ch === 47 || ch === 63 || ch === 35) break; // '/', '?', '#'
+      if (ch === 58) { // ':'
+        if (colonIdx !== -1) return false; // IPv6 or malformed
+        colonIdx = i;
+      } else if (colonIdx === -1) {
+        if (ch >= 65 && ch <= 90) {
+          hasUpper = true;
+        } else if (
+          !(
+            (ch >= 97 && ch <= 122) ||
+            (ch >= 48 && ch <= 57) ||
+            ch === 46 || // '.'
+            ch === 45    // '-'
+          )
+        ) {
+          // Reject '@', '[', ']', '%', '\\', whitespace, non-ASCII -> fallback to new URL()
+          return false;
+        }
+      } else if (ch < 48 || ch > 57) {
+        // Non-digit in port (could be user:pass@host) -> fallback
+        return false;
+      }
+      i++;
+    }
+
+    const authEnd = i;
+    const hostEnd = colonIdx !== -1 ? colonIdx : authEnd;
+    if (hostEnd <= schemeLen) return false;
+
+    let isDefaultPort = false;
+    if (colonIdx !== -1) {
+      const portLen = authEnd - colonIdx - 1;
+      if (portLen === 0) {
+        isDefaultPort = true;
+      } else if (isHttps && portLen === 3) {
+        if (
+          url.charCodeAt(colonIdx + 1) === 52 && // '4'
+          url.charCodeAt(colonIdx + 2) === 52 && // '4'
+          url.charCodeAt(colonIdx + 3) === 51    // '3'
+        ) {
+          isDefaultPort = true;
+        }
+      } else if (!isHttps && portLen === 2) {
+        if (
+          url.charCodeAt(colonIdx + 1) === 56 && // '8'
+          url.charCodeAt(colonIdx + 2) === 48    // '0'
+        ) {
+          isDefaultPort = true;
+        }
+      }
+    }
+
+    // Scan pathname up to '?' or '#' (reject backslashes or dot-segments for fallback)
+    let pathEnd = authEnd;
+    while (pathEnd < len) {
+      const ch = url.charCodeAt(pathEnd);
+      if (ch === 63 || ch === 35) break; // '?', '#'
+      if (ch === 92) return false; // '\\'
+      if (ch === 46 && pathEnd > authEnd && url.charCodeAt(pathEnd - 1) === 47) {
+        const next = pathEnd + 1 < len ? url.charCodeAt(pathEnd + 1) : 0;
+        if (
+          next === 0 || next === 47 || next === 63 || next === 35 ||
+          (next === 46 && (pathEnd + 2 >= len || url.charCodeAt(pathEnd + 2) === 47 || url.charCodeAt(pathEnd + 2) === 63 || url.charCodeAt(pathEnd + 2) === 35))
+        ) {
+          return false; // '/.' or '/..' dot-segment -> fallback
+        }
+      }
+      pathEnd++;
+    }
+
+    _fastUrl.schemeLen = schemeLen;
+    _fastUrl.hostStart = schemeLen;
+    _fastUrl.hostEnd = hostEnd;
+    _fastUrl.authEnd = authEnd;
+    _fastUrl.pathEnd = pathEnd;
+    _fastUrl.hasUpper = hasUpper;
+    _fastUrl.isDefaultPort = isDefaultPort;
+    return true;
+  }
+
   /**
    * Normalizes a URL by stripping query string, hash, and trailing slash.
+   * Uses a zero-allocation ASCII fast-path for standard http(s) URLs.
    * @param {string} url
    * @returns {string}
    */
   function normalizeUrl(url) {
     if (typeof url !== 'string') return '';
+    if (fastScanHttpUrl(url)) {
+      const { authEnd, hostEnd, hasUpper, isDefaultPort } = _fastUrl;
+      let pathEnd = _fastUrl.pathEnd;
+      if (pathEnd > authEnd && url.charCodeAt(pathEnd - 1) === 47) {
+        pathEnd--;
+      }
+      if (!hasUpper && !isDefaultPort) {
+        return pathEnd === url.length ? url : url.slice(0, pathEnd);
+      }
+      const originEnd = isDefaultPort ? hostEnd : authEnd;
+      const origin = hasUpper
+        ? url.slice(0, originEnd).toLowerCase()
+        : url.slice(0, originEnd);
+      return pathEnd > authEnd ? origin + url.slice(authEnd, pathEnd) : origin;
+    }
     try {
       const u = new URL(url.trim());
       return `${u.origin}${u.pathname}`.replace(/\/$/, '');
@@ -89,13 +272,31 @@
   /**
    * Extracts a lowercase hostname without leading www. from a URL string.
    * Returns empty string for invalid URLs or URLs without a hostname (e.g. file://).
+   * Uses a zero-allocation ASCII fast-path for standard http(s) URLs.
    * @param {string} url
    * @returns {string}
    */
   function extractHostname(url) {
     if (typeof url !== 'string' || !url) return '';
+    if (fastScanHttpUrl(url)) {
+      let start = _fastUrl.hostStart;
+      const end = _fastUrl.hostEnd;
+      // Strip leading 'www.' (case-insensitive) via 4 charCode checks (no RegExp)
+      if (
+        end - start > 4 &&
+        (url.charCodeAt(start) | 32) === 119 &&
+        (url.charCodeAt(start + 1) | 32) === 119 &&
+        (url.charCodeAt(start + 2) | 32) === 119 &&
+        url.charCodeAt(start + 3) === 46
+      ) {
+        start += 4;
+      }
+      const host = url.slice(start, end);
+      return _fastUrl.hasUpper ? host.toLowerCase() : host;
+    }
     try {
-      return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+      const h = new URL(url).hostname.toLowerCase();
+      return h.startsWith('www.') ? h.slice(4) : h;
     } catch {
       return '';
     }
@@ -338,14 +539,21 @@
 
   /**
    * Returns true if the URL is a Chrome/system internal URL.
+   * Uses a single-instruction first-charCode fast-path so regular http(s) URLs
+   * exit immediately without iterating all system prefixes.
    * @param {string|null|undefined} url
    * @returns {boolean}
    */
   function isSystemUrl(url) {
     if (!url) return true;
-    for (let i = 0; i < SYSTEM_URL_PREFIXES.length; i++) {
-      if (url.startsWith(SYSTEM_URL_PREFIXES[i])) return true;
-    }
+    const c0 = url.charCodeAt(0);
+    // Fast path: 'h' (http://, https://) is never a system URL
+    if (c0 === 104) return false;
+    if (c0 === 99) return url.startsWith('chrome://') || url.startsWith('chrome-extension://');
+    if (c0 === 97) return url.startsWith('about:');
+    if (c0 === 101) return url.startsWith('edge://');
+    if (c0 === 100) return url.startsWith('devtools://');
+    if (c0 === 118) return url.startsWith('view-source:');
     return false;
   }
 
@@ -359,21 +567,99 @@
   }
 
   /**
-   * Precompiles domain and URL whitelists into O(1) lookup maps so repeated checks
-   * across many tabs avoid re-parsing every whitelist entry on every tab.
+   * Inserts a normalized domain into a null-prototype reversed-label suffix trie
+   * (e.g. 'docs.github.com' -> trie['com']['github']['docs'].$ = rawEntry).
+   * @param {object} trie
+   * @param {string} dom
+   * @param {string} rawEntry
+   */
+  function insertDomainTrie(trie, dom, rawEntry) {
+    let node = trie;
+    let end = dom.length;
+    while (end > 0) {
+      const dot = dom.lastIndexOf('.', end - 1);
+      const label = dot === -1 ? dom.slice(0, end) : dom.slice(dot + 1, end);
+      let next = node[label];
+      if (!next) {
+        next = Object.create(null);
+        node[label] = next;
+      }
+      node = next;
+      if (dot === -1) break;
+      end = dot;
+    }
+    if (node.$ === undefined) {
+      node.$ = rawEntry;
+    }
+  }
+
+  /**
+   * Walks a hostname slice [hostStart, hostEnd) in `src` right-to-left by '.'
+   * boundaries against a reversed-label suffix trie. Returns the most-specific
+   * matching whitelist entry or null, exiting early on the first non-matching label.
+   * @param {string} src
+   * @param {number} hostStart
+   * @param {number} hostEnd
+   * @param {boolean} needsLower
+   * @param {object} trie
+   * @returns {string|null}
+   */
+  function matchHostRangeTrie(src, hostStart, hostEnd, needsLower, trie) {
+    if (!trie || hostEnd <= hostStart) return null;
+    // Strip leading 'www.' if present
+    let start = hostStart;
+    if (
+      hostEnd - start > 4 &&
+      (src.charCodeAt(start) | 32) === 119 &&
+      (src.charCodeAt(start + 1) | 32) === 119 &&
+      (src.charCodeAt(start + 2) | 32) === 119 &&
+      src.charCodeAt(start + 3) === 46
+    ) {
+      start += 4;
+    }
+
+    let node = trie;
+    let best = null;
+    let end = hostEnd;
+
+    while (end > start) {
+      let dot = end - 1;
+      while (dot >= start && src.charCodeAt(dot) !== 46) {
+        dot--;
+      }
+      const labelStart = dot < start ? start : dot + 1;
+      let label = src.slice(labelStart, end);
+      if (needsLower) label = label.toLowerCase();
+      const next = node[label];
+      if (!next) break;
+      node = next;
+      if (node.$ !== undefined) best = node.$;
+      if (dot < start) break;
+      end = dot;
+    }
+    return best;
+  }
+
+  /**
+   * Precompiles domain and URL whitelists into O(1) lookup structures
+   * (reversed-label suffix trie + domain Map + origin-bucketed path table)
+   * so repeated checks across hundreds of tabs avoid re-parsing entries.
    * @param {string[]} whitelist
    * @param {string[]} whitelistUrls
-   * @returns {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array<{ normalized: string, raw: string }>> }}
+   * @returns {{ domains: Map<string, string>, domainTrie: object, urlsByOrigin: Map<string, Array<{ normalized: string, path: string, raw: string }>> }}
    */
   function compileWhitelist(whitelist, whitelistUrls) {
     const domains = new Map();
+    const domainTrie = Object.create(null);
     if (Array.isArray(whitelist)) {
       for (let i = 0; i < whitelist.length; i++) {
         const entry = whitelist[i];
         if (typeof entry !== 'string') continue;
-        const dom = entry.toLowerCase().trim().replace(/^www\./, '');
+        let dom = entry.toLowerCase().trim();
+        if (dom.startsWith('www.')) dom = dom.slice(4);
         if (dom && !domains.has(dom)) {
           domains.set(dom, entry);
+          insertDomainTrie(domainTrie, dom, entry);
         }
       }
     }
@@ -387,10 +673,14 @@
         if (!trimmed) continue;
         let origin = '';
         let normalized = trimmed;
+        let pathOnly = '';
         try {
           const parsed = new URL(trimmed);
           origin = parsed.origin;
-          normalized = `${parsed.origin}${parsed.pathname}`.replace(/\/$/, '');
+          pathOnly = parsed.pathname.endsWith('/')
+            ? parsed.pathname.slice(0, -1)
+            : parsed.pathname;
+          normalized = pathOnly ? `${origin}${pathOnly}` : origin;
         } catch {
           // Keep raw trimmed string under '' bucket for backwards compatibility
         }
@@ -400,11 +690,11 @@
           bucket = [];
           urlsByOrigin.set(origin, bucket);
         }
-        bucket.push({ normalized, raw: entry });
+        bucket.push({ normalized, path: pathOnly, raw: entry });
       }
     }
 
-    return { domains, urlsByOrigin };
+    return { domains, domainTrie, urlsByOrigin };
   }
 
   function matchHostnameCompiled(hostname, domainsMap) {
@@ -420,8 +710,42 @@
     return null;
   }
 
+  function matchUrlPathBucket(url, authEnd, pathEnd, bucket) {
+    let cleanEnd = pathEnd;
+    if (cleanEnd > authEnd && url.charCodeAt(cleanEnd - 1) === 47) {
+      cleanEnd--;
+    }
+    const tabPathLen = cleanEnd - authEnd;
+    for (let i = 0; i < bucket.length; i++) {
+      const { path: entryPath, raw } = bucket[i];
+      const entryLen = entryPath.length;
+      if (entryLen === 0) return raw;
+      if (tabPathLen < entryLen) continue;
+      if (tabPathLen === entryLen) {
+        if (url.startsWith(entryPath, authEnd)) return raw;
+      } else if (
+        url.charCodeAt(authEnd + entryLen) === 47 &&
+        url.startsWith(entryPath, authEnd)
+      ) {
+        return raw;
+      }
+    }
+    return null;
+  }
+
   function matchUrlCompiled(url, urlsByOrigin, parsedUrl) {
     if (!url || !urlsByOrigin || urlsByOrigin.size === 0) return null;
+    if (!parsedUrl && fastScanHttpUrl(url)) {
+      const { authEnd, hostEnd, pathEnd, hasUpper, isDefaultPort } = _fastUrl;
+      const originEnd = isDefaultPort ? hostEnd : authEnd;
+      const origin = hasUpper
+        ? url.slice(0, originEnd).toLowerCase()
+        : url.slice(0, originEnd);
+      const bucket = urlsByOrigin.get(origin);
+      if (!bucket) return null;
+      return matchUrlPathBucket(url, authEnd, pathEnd, bucket);
+    }
+
     let origin = '';
     let normalized = '';
     if (parsedUrl) {
@@ -452,14 +776,26 @@
    * Returns the matching whitelist domain entry for the given URL, or null.
    * Accepts either a raw string[] whitelist or a compiled matcher from compileWhitelist().
    * @param {string} url
-   * @param {string[]|{ domains: Map<string, string> }} whitelist
+   * @param {string[]|{ domains: Map<string, string>, domainTrie?: object }} whitelist
    * @returns {string|null}
    */
   function findMatchingDomain(url, whitelist) {
     if (!url || !whitelist) return null;
     if (whitelist.domains instanceof Map) {
       if (whitelist.domains.size === 0) return null;
+      if (whitelist.domainTrie && fastScanHttpUrl(url)) {
+        return matchHostRangeTrie(
+          url,
+          _fastUrl.hostStart,
+          _fastUrl.hostEnd,
+          _fastUrl.hasUpper,
+          whitelist.domainTrie
+        );
+      }
       const hostname = extractHostname(url);
+      if (whitelist.domainTrie) {
+        return matchHostRangeTrie(hostname, 0, hostname.length, false, whitelist.domainTrie);
+      }
       return matchHostnameCompiled(hostname, whitelist.domains);
     }
     if (!Array.isArray(whitelist) || whitelist.length === 0) return null;
@@ -528,16 +864,38 @@
   }
 
   /**
-   * Checks a tab URL against compiled whitelist maps with at most one URL parse.
+   * Checks a tab URL against compiled whitelist structures in a single fast scan
+   * (zero `new URL()` allocations on standard http/https URLs).
    * Returns 'domain', 'url', or null.
    * @param {string} url
-   * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }} compiled
+   * @param {{ domains: Map<string, string>, domainTrie?: object, urlsByOrigin: Map<string, Array> }} compiled
    * @returns {'domain'|'url'|null}
    */
   function matchCompiledWhitelist(url, compiled) {
     const hasDomains = compiled.domains.size > 0;
     const hasUrls = compiled.urlsByOrigin.size > 0;
     if (!hasDomains && !hasUrls) return null;
+
+    if (fastScanHttpUrl(url)) {
+      const { hostStart, hostEnd, authEnd, pathEnd, hasUpper, isDefaultPort } = _fastUrl;
+      if (hasDomains) {
+        const hit = compiled.domainTrie
+          ? matchHostRangeTrie(url, hostStart, hostEnd, hasUpper, compiled.domainTrie)
+          : matchHostnameCompiled(extractHostname(url), compiled.domains);
+        if (hit !== null) return 'domain';
+      }
+      if (hasUrls) {
+        const originEnd = isDefaultPort ? hostEnd : authEnd;
+        const origin = hasUpper
+          ? url.slice(0, originEnd).toLowerCase()
+          : url.slice(0, originEnd);
+        const bucket = compiled.urlsByOrigin.get(origin);
+        if (bucket && matchUrlPathBucket(url, authEnd, pathEnd, bucket) !== null) {
+          return 'url';
+        }
+      }
+      return null;
+    }
 
     let parsedUrl = null;
     try {
@@ -547,8 +905,12 @@
     }
 
     if (hasDomains && parsedUrl) {
-      const hostname = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
-      if (matchHostnameCompiled(hostname, compiled.domains) !== null) {
+      let hostname = parsedUrl.hostname.toLowerCase();
+      if (hostname.startsWith('www.')) hostname = hostname.slice(4);
+      const hit = compiled.domainTrie
+        ? matchHostRangeTrie(hostname, 0, hostname.length, false, compiled.domainTrie)
+        : matchHostnameCompiled(hostname, compiled.domains);
+      if (hit !== null) {
         return 'domain';
       }
     }
@@ -745,52 +1107,52 @@
     compiledWhitelist = null,
     context = null
   ) {
-    if (!tab) return { eligible: false, reason: 'invalid_tab' };
-    if (tab.active) return { eligible: false, reason: 'active' };
-    if (tab.discarded) return { eligible: false, reason: 'already_discarded' };
-    if (isExempt) return { eligible: false, reason: 'tab_exempt' };
+    if (!tab) return RES_INVALID_TAB;
+    if (tab.active) return RES_ACTIVE;
+    if (tab.discarded) return RES_ALREADY_DISCARDED;
+    if (isExempt) return RES_TAB_EXEMPT;
     if (!forceAll && context && isPaused(context.pausedUntil, nowMs)) {
-      return { eligible: false, reason: 'paused' };
+      return RES_PAUSED;
     }
     if (!forceAll && settings.noSuspendOffline && context?.isOffline) {
-      return { eligible: false, reason: 'offline' };
+      return RES_OFFLINE;
     }
     if (!forceAll && settings.memoryThresholdEnabled && context?.memoryAboveThreshold === false) {
-      return { eligible: false, reason: 'memory_below_threshold' };
+      return RES_MEMORY_BELOW_THRESHOLD;
     }
-    if (settings.noSuspendPinned && tab.pinned) return { eligible: false, reason: 'pinned' };
-    if (settings.noSuspendAudio && tab.audible) return { eligible: false, reason: 'audible' };
-    if (settings.noSuspendForms && hasUnsavedForm) return { eligible: false, reason: 'unsaved_form' };
+    if (settings.noSuspendPinned && tab.pinned) return RES_PINNED;
+    if (settings.noSuspendAudio && tab.audible) return RES_AUDIBLE;
+    if (settings.noSuspendForms && hasUnsavedForm) return RES_UNSAVED_FORM;
     if (settings.noSuspendMedia && context?.hasActiveMedia) {
-      return { eligible: false, reason: 'active_media' };
+      return RES_ACTIVE_MEDIA;
     }
     if (settings.noSuspendGrouped && isTabInGroup(tab)) {
-      return { eligible: false, reason: 'grouped' };
+      return RES_GROUPED;
     }
-    if (!tab.url || tab.url === 'about:blank') return { eligible: false, reason: 'no_url' };
-    if (isSystemUrl(tab.url)) return { eligible: false, reason: 'system_url' };
+    if (!tab.url || tab.url === 'about:blank') return RES_NO_URL;
+    if (isSystemUrl(tab.url)) return RES_SYSTEM_URL;
 
     if (compiledWhitelist) {
       const wlHit = matchCompiledWhitelist(tab.url, compiledWhitelist);
-      if (wlHit === 'domain') return { eligible: false, reason: 'domain_whitelisted' };
-      if (wlHit === 'url') return { eligible: false, reason: 'url_whitelisted' };
+      if (wlHit === 'domain') return RES_DOMAIN_WHITELISTED;
+      if (wlHit === 'url') return RES_URL_WHITELISTED;
     } else {
       if (isDomainWhitelisted(tab.url, settings.whitelist)) {
-        return { eligible: false, reason: 'domain_whitelisted' };
+        return RES_DOMAIN_WHITELISTED;
       }
       if (isUrlWhitelisted(tab.url, settings.whitelistUrls)) {
-        return { eligible: false, reason: 'url_whitelisted' };
+        return RES_URL_WHITELISTED;
       }
     }
 
-    const thresholdMs = getEffectiveThresholdMs(settings);
-    const inactiveMs = nowMs - lastActiveMs;
-
-    if (!forceAll && inactiveMs < thresholdMs) {
-      return { eligible: false, reason: 'not_yet_inactive' };
+    if (!forceAll) {
+      const thresholdMs = getEffectiveThresholdMs(settings);
+      if (nowMs - lastActiveMs < thresholdMs) {
+        return RES_NOT_YET_INACTIVE;
+      }
     }
 
-    return { eligible: true, reason: 'ok' };
+    return RES_OK;
   }
 
   /**
