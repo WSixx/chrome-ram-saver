@@ -75,7 +75,10 @@ ram-saver/
 │   └── i18n.js               # Custom i18n loader (native fast-path + language picker)
 ├── scripts/
 │   ├── benchmark.js          # Performance benchmark suite (V8 hot paths + SW IPC + i18n)
+│   ├── compare-benchmarks.js # Compares current benchmarks vs latest release baseline (Markdown + IPC gate)
 │   └── extract-changelog.js  # Release note extractor for GitHub Releases
+├── benchmarks/
+│   └── baseline.json         # Fallback performance baseline (latest release asset overrides in CI)
 ├── _locales/
 │   ├── en/messages.json
 │   ├── pt_BR/messages.json
@@ -116,11 +119,16 @@ Covers:
 
 ### Performance benchmarks & regression guards
 
-RAM Saver enforces automated performance regression guards as a **required CI gate** (`Performance Benchmarks & Regression Guards`) before E2E tests run, and publishes live benchmark summaries on every Pull Request.
+RAM Saver enforces automated performance regression guards as a **required CI gate** (`Performance Benchmarks & Regression Guards`) before E2E tests run:
+
+- **Automatic release baselines**: Every time a new release is published via `release-please`, CI captures a 3-round median benchmark snapshot and uploads `benchmark-baseline.json` as an official GitHub Release asset.
+- **Automatic PR comparison**: Every Pull Request downloads the latest GitHub Release's `benchmark-baseline.json` (falling back to `benchmarks/baseline.json`), compares V8 hot paths and Service Worker IPC budgets against it, posts/updates a sticky comparison table comment on the PR, publishes to the GitHub Step Summary, and fails CI on deterministic IPC regressions.
 
 ```bash
 npm run test:perf          # run performance & IPC regression guards (CI gate)
 npm run bench              # print full benchmark metrics (add `-- --json` for JSON output)
+npm run bench:compare      # compare local branch (3-round median) against benchmarks/baseline.json
+npm run bench:save         # refresh benchmarks/baseline.json locally
 ```
 
 Verifies:
@@ -156,6 +164,7 @@ tests/
 │   ├── validation.test.js        # Input validation & normalization tests
 │   ├── service-worker.test.js    # Service Worker lifecycle, IPC auth & storage sync tests
 │   ├── performance.test.js       # Required CPU, IPC & startup regression guards
+│   ├── compare-benchmarks.test.js # Release baseline aggregation, diffing & Markdown report tests
 │   ├── security.test.js          # MV3 CSP, anti-fingerprinting, DOM sink & SSRF tests
 │   ├── manifest.test.js          # Manifest structure, permissions & asset tests
 │   ├── i18n.test.js              # Trilingual parity & HTML key coverage tests

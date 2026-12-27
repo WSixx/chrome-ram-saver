@@ -17,7 +17,9 @@ Dev dependencies (`eslint`, `jest`, `@playwright/test`, `globals`) are strictly 
 - `popup/popup.html`, `popup/popup.css`, `popup/popup.js` — Extension popup UI, quick whitelist actions, timer selector, and Window Tabs Manager drawer.
 - `options/options.html`, `options/options.css`, `options/options.js` — Full settings page (General, Advanced, Whitelist, Statistics, About).
 - `_locales/{en,pt_BR,es}/messages.json` — Trilingual localization files. Every key must exist in all three locales.
-- `scripts/benchmark.js` — Performance benchmark suite measuring V8 hot paths (`utils/shared.js`), Service Worker IPC & startup costs (`background/service-worker.js`), and `i18n` initialization (`utils/i18n.js`).
+- `scripts/benchmark.js` — Performance benchmark suite measuring V8 hot paths (`utils/shared.js`), Service Worker IPC & startup costs (`background/service-worker.js`), and `i18n` initialization (`utils/i18n.js`), with 3-round median aggregation and `--save` baseline snapshots.
+- `scripts/compare-benchmarks.js` — Compares current benchmark metrics against the saved latest-release baseline (`benchmark-baseline.json` release asset or `benchmarks/baseline.json` fallback), renders the PR Markdown comparison table, and gates deterministic IPC regressions.
+- `benchmarks/baseline.json` — Repository fallback performance baseline (CI automatically fetches the latest GitHub Release's `benchmark-baseline.json` asset, which `release-please.yml` refreshes on every release).
 - `scripts/extract-changelog.js` — Release note extractor for GitHub Releases.
 - `tests/unit/*.test.js` — Jest unit, security, and performance regression tests covering `utils/shared.js`, `utils/i18n.js`, `background/service-worker.js`, `manifest.json`, `_locales/*/messages.json`, `scripts/benchmark.js`, and `scripts/extract-changelog.js`.
 - `tests/e2e/extension.test.js` — Playwright end-to-end tests launching Chromium with the unpacked extension loaded.
@@ -42,6 +44,8 @@ npm run lint           # Run ESLint across all JS/MJS files
 npm run test:unit      # Run all Jest unit & regression tests
 npm run test:perf      # Run performance & IPC regression guards (required CI gate)
 npm run bench          # Run full performance benchmark report (-- --json for JSON)
+npm run bench:compare  # Compare current branch (3-round median) against saved baseline
+npm run bench:save     # Save a new local baseline snapshot to benchmarks/baseline.json
 npm run test:coverage  # Run Jest unit tests with coverage report
 npm run test:e2e       # Run Playwright E2E tests (requires Chromium installed)
 ```
