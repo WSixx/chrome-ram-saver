@@ -8,6 +8,7 @@ const {
   MAX_WHITELIST_ITEMS,
   normalizeUrl,
   extractHostname,
+  fitsSyncQuota,
   isSystemUrl,
   isPaused,
   getRemainingPauseMs,
@@ -327,6 +328,7 @@ function getImmunityReasonLabel(reason) {
   switch (reason) {
     case 'pinned': return I18n.t('immunityPinned');
     case 'audible': return I18n.t('immunityAudio');
+    case 'protected': return I18n.t('immunityProtected');
     case 'grouped': return I18n.t('immunityGrouped');
     case 'domain': return I18n.t('immunityDomain');
     case 'url': return I18n.t('immunityUrl');
@@ -399,6 +401,9 @@ function buildWindowTabsDOM(tabs, sessionData) {
     }
 
     const titleText = tab.title || labelUntitled;
+    const displayTitle = tab.discarded && titleText.startsWith('💤 ')
+      ? titleText.slice(3).trim() || titleText
+      : titleText;
     const urlText = tab.url || '';
 
     let item;
@@ -461,7 +466,7 @@ function buildWindowTabsDOM(tabs, sessionData) {
     item.dataset.discarded = tab.discarded ? 'true' : 'false';
 
     fav.src = getLocalFaviconUrl(tab);
-    titleEl.textContent = titleText;
+    titleEl.textContent = displayTitle;
     titleEl.title = titleText;
     domainEl.textContent = domainSuffix ? `${hostname}${domainSuffix}` : hostname;
 
@@ -651,7 +656,9 @@ tabFilterPills?.addEventListener('click', (e) => {
   if (filter === _statusFilter) return;
   _statusFilter = filter;
   tabFilterPills.querySelectorAll('.filter-pill').forEach((btn) => {
-    btn.classList.toggle('active', btn === pill);
+    const isActive = btn === pill;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
   });
   applyTabsFilter();
 });
@@ -707,10 +714,17 @@ btnWlDomain.addEventListener('click', async () => {
 
   let updated;
   if (isAdding) {
-    if (whitelist.length >= MAX_WHITELIST_ITEMS) return;
+    if (whitelist.length >= MAX_WHITELIST_ITEMS) {
+      showToast(I18n.t('toastWhitelistQuotaExceeded'));
+      return;
+    }
     updated = whitelist.some((d) => d.toLowerCase() === _currentHostname)
       ? whitelist
       : [...whitelist, _currentHostname];
+    if (!fitsSyncQuota('whitelist', updated)) {
+      showToast(I18n.t('toastWhitelistQuotaExceeded'));
+      return;
+    }
   } else {
     updated = whitelist.filter((d) => d !== targetDomain && d.toLowerCase() !== _currentHostname);
   }
@@ -718,6 +732,7 @@ btnWlDomain.addEventListener('click', async () => {
   try {
     await chrome.storage.sync.set({ whitelist: updated });
   } catch {
+    showToast(I18n.t('toastWhitelistQuotaExceeded'));
     return;
   }
   _settings.whitelist = updated;
@@ -739,10 +754,17 @@ btnWlUrl.addEventListener('click', async () => {
 
   let updated;
   if (isAdding) {
-    if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) return;
+    if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) {
+      showToast(I18n.t('toastWhitelistQuotaExceeded'));
+      return;
+    }
     updated = whitelistUrls.includes(_currentNormalizedUrl)
       ? whitelistUrls
       : [...whitelistUrls, _currentNormalizedUrl];
+    if (!fitsSyncQuota('whitelistUrls', updated)) {
+      showToast(I18n.t('toastWhitelistQuotaExceeded'));
+      return;
+    }
   } else {
     updated = whitelistUrls.filter((u) => u !== targetUrl && u !== _currentNormalizedUrl);
   }
@@ -750,6 +772,7 @@ btnWlUrl.addEventListener('click', async () => {
   try {
     await chrome.storage.sync.set({ whitelistUrls: updated });
   } catch {
+    showToast(I18n.t('toastWhitelistQuotaExceeded'));
     return;
   }
   _settings.whitelistUrls = updated;
@@ -878,6 +901,100 @@ tabSearchInput?.addEventListener('input', (e) => {
   applyTabsFilter();
 });
 
+function syncTimerSelectValue(thresholdMinutes) {
+  let opt = timerSelect.querySelector(`option[value="${thresholdMinutes}"]`);
+  if (!opt) {
+    opt = document.createElement('option');
+    opt.value = String(thresholdMinutes);
+    opt.textContent = formatTimerOptionLabel(thresholdMinutes);
+    timerSelect.appendChild(opt);
+  }
+  opt.selected = true;
+}
+
+// ---------------------------------------------------------------------------
+// Live reactivity while Popup stays open (debounced, zero SW wake-up)
+// ---------------------------------------------------------------------------
+let liveRefreshTimer = null;
+let liveRefreshReloadSettings = false;
+let liveRefreshReloadStats = false;
+let liveTickInterval = null;
+
+function scheduleLiveRefresh({ reloadSettings = false, reloadStats = false } = {}) {
+  liveRefreshReloadSettings = liveRefreshReloadSettings || reloadSettings;
+  liveRefreshReloadStats = liveRefreshReloadStats || reloadStats;
+  if (liveRefreshTimer !== null) return;
+  liveRefreshTimer = setTimeout(() => {
+    const opts = {
+      reloadSettings: liveRefreshReloadSettings,
+      reloadStats: liveRefreshReloadStats
+    };
+    liveRefreshTimer = null;
+    liveRefreshReloadSettings = false;
+    liveRefreshReloadStats = false;
+    refreshTabState(opts);
+  }, 150);
+}
+
+function setupLiveListeners() {
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === 'sync') {
+      const merged = { ..._settings };
+      for (const [key, { newValue }] of Object.entries(changes)) {
+        if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) continue;
+        merged[key] = newValue !== undefined ? newValue : DEFAULT_SETTINGS[key];
+      }
+      _settings = sanitizeSettings(merged);
+      _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
+      globalToggle.checked = _settings.enabled;
+      syncTimerSelectValue(_settings.thresholdMinutes);
+      updateStatusUI(_settings.enabled, _pausedUntil);
+      scheduleLiveRefresh();
+    } else if (area === 'local' && changes.pausedUntil) {
+      const val = changes.pausedUntil.newValue;
+      _pausedUntil = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+      updateStatusUI(_settings.enabled, _pausedUntil);
+      scheduleLiveRefresh();
+    } else if (area === 'session') {
+      scheduleLiveRefresh();
+    }
+  });
+
+  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo) => {
+    if (
+      changeInfo.discarded !== undefined ||
+      changeInfo.status === 'complete' ||
+      changeInfo.audible !== undefined ||
+      changeInfo.pinned !== undefined ||
+      changeInfo.autoDiscardable !== undefined ||
+      changeInfo.title !== undefined
+    ) {
+      scheduleLiveRefresh({ reloadStats: changeInfo.discarded !== undefined });
+    }
+  });
+
+  chrome.tabs?.onCreated?.addListener(() => scheduleLiveRefresh({ reloadStats: true }));
+  chrome.tabs?.onRemoved?.addListener(() => scheduleLiveRefresh({ reloadStats: true }));
+  chrome.tabs?.onActivated?.addListener(() => scheduleLiveRefresh());
+
+  liveTickInterval = setInterval(() => {
+    if (document.hidden) return;
+    updateStatusUI(_settings.enabled, _pausedUntil);
+    scheduleLiveRefresh({ reloadStats: true });
+  }, 30 * 1000);
+
+  window.addEventListener('pagehide', () => {
+    if (liveRefreshTimer !== null) {
+      clearTimeout(liveRefreshTimer);
+      liveRefreshTimer = null;
+    }
+    if (liveTickInterval !== null) {
+      clearInterval(liveTickInterval);
+      liveTickInterval = null;
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Initialize (2 parallel phases, zero Service Worker wake-up)
 // ---------------------------------------------------------------------------
@@ -910,7 +1027,7 @@ async function init() {
 
   // Phase 2: Parallel load of locale JSON + session timestamps/exemptions
   const [, sessionData] = await Promise.all([
-    I18n.init(settings.userLanguage),
+    I18n.init(_settings.userLanguage),
     sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({})
   ]);
 
@@ -918,18 +1035,9 @@ async function init() {
   applySelectI18n(timerSelect);
   applySelectI18n(snoozeSelect);
 
-  globalToggle.checked = settings.enabled;
-  updateStatusUI(settings.enabled, _pausedUntil);
-
-  const thresholdMinutes = settings.thresholdMinutes;
-  let opt = timerSelect.querySelector(`option[value="${thresholdMinutes}"]`);
-  if (!opt) {
-    opt = document.createElement('option');
-    opt.value = String(thresholdMinutes);
-    opt.textContent = formatTimerOptionLabel(thresholdMinutes);
-    timerSelect.appendChild(opt);
-  }
-  opt.selected = true;
+  globalToggle.checked = _settings.enabled;
+  updateStatusUI(_settings.enabled, _pausedUntil);
+  syncTimerSelectValue(_settings.thresholdMinutes);
 
   updateStats({
     sessionSuspended: discardedTabs.length,
@@ -943,6 +1051,8 @@ async function init() {
   if (!_isCollapsed) {
     buildWindowTabsDOM(windowTabs, sessionData);
   }
+
+  setupLiveListeners();
 }
 
 document.addEventListener('DOMContentLoaded', init);

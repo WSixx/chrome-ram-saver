@@ -18,6 +18,7 @@ const {
   DEFAULT_SETTINGS,
   extractHostname,
   normalizeDomain,
+  fitsSyncQuota,
   isSystemUrl,
   isPaused,
   isMemoryAboveThreshold,
@@ -429,60 +430,87 @@ async function prepareAndDiscardTab(
         ],
         func: (detectForms, detectMedia, markTitle, skipFavicon, iconUrl, icon32Url) => {
           if (detectForms) {
-            // Fast path: iterate C++-indexed document.forms collections first for early exit
-            const forms = document.forms;
-            for (let f = 0; f < forms.length; f++) {
-              const elements = forms[f].elements;
-              for (let e = 0; e < elements.length; e++) {
-                const el = elements[e];
-                if (el.disabled || el.readOnly) continue;
-                const tag = el.tagName;
-                if (tag === 'TEXTAREA') {
-                  if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
-                    return { aborted: true, reason: 'form', faviconChanged: false };
-                  }
-                } else if (tag === 'INPUT') {
-                  const t = el.type;
-                  if (
-                    t === 'hidden' || t === 'submit' || t === 'button' ||
-                    t === 'reset' || t === 'checkbox' || t === 'radio' ||
-                    t === 'password' || t === 'file'
-                  ) {
-                    continue;
-                  }
-                  if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
-                    return { aborted: true, reason: 'form', faviconChanged: false };
+            const hasUserInteracted =
+              typeof navigator === 'undefined' ||
+              !navigator.userActivation ||
+              navigator.userActivation.hasBeenActive;
+
+            if (hasUserInteracted) {
+              // Fast path: iterate C++-indexed document.forms collections first for early exit
+              const forms = document.forms;
+              for (let f = 0; f < forms.length; f++) {
+                const elements = forms[f].elements;
+                for (let e = 0; e < elements.length; e++) {
+                  const el = elements[e];
+                  if (el.disabled || el.readOnly) continue;
+                  const tag = el.tagName;
+                  if (tag === 'TEXTAREA') {
+                    if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
+                      return { aborted: true, reason: 'form', faviconChanged: false };
+                    }
+                  } else if (tag === 'INPUT') {
+                    const t = el.type;
+                    if (
+                      t === 'hidden' || t === 'submit' || t === 'button' ||
+                      t === 'reset' || t === 'checkbox' || t === 'radio' ||
+                      t === 'password' || t === 'file'
+                    ) {
+                      continue;
+                    }
+                    if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
+                      return { aborted: true, reason: 'form', faviconChanged: false };
+                    }
+                  } else if (tag === 'SELECT' && el.options) {
+                    for (let o = 0; o < el.options.length; o++) {
+                      if (el.options[o].selected !== el.options[o].defaultSelected) {
+                        return { aborted: true, reason: 'form', faviconChanged: false };
+                      }
+                    }
                   }
                 }
               }
-            }
 
-            // Standalone inputs/textareas outside <form> elements
-            const inputs = document.querySelectorAll(
-              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="file"]):not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])'
-            );
-            for (let i = 0; i < inputs.length; i++) {
-              const input = inputs[i];
-              if (input.form) continue;
-              if (
-                input.value !== input.defaultValue &&
-                input.value &&
-                input.value.trim().length > 0
-              ) {
-                return { aborted: true, reason: 'form', faviconChanged: false };
+              // Standalone inputs, textareas, and selects outside <form> elements
+              const inputs = document.querySelectorAll(
+                'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="file"]):not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled]), select:not([disabled])'
+              );
+              for (let i = 0; i < inputs.length; i++) {
+                const input = inputs[i];
+                if (input.form) continue;
+                if (input.tagName === 'SELECT' && input.options) {
+                  for (let o = 0; o < input.options.length; o++) {
+                    if (input.options[o].selected !== input.options[o].defaultSelected) {
+                      return { aborted: true, reason: 'form', faviconChanged: false };
+                    }
+                  }
+                } else if (
+                  input.value !== input.defaultValue &&
+                  input.value &&
+                  input.value.trim().length > 0
+                ) {
+                  return { aborted: true, reason: 'form', faviconChanged: false };
+                }
               }
-            }
-            const editables = document.querySelectorAll('[contenteditable="true"]');
-            for (let i = 0; i < editables.length; i++) {
-              const el = editables[i];
-              // Fast path avoids synchronous layout/reflow via innerText on empty nodes
-              if (
-                el.textContent &&
-                el.textContent.trim().length > 0 &&
-                el.innerText &&
-                el.innerText.trim().length > 0
-              ) {
-                return { aborted: true, reason: 'form', faviconChanged: false };
+              const editables = document.querySelectorAll(
+                '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]'
+              );
+              for (let i = 0; i < editables.length; i++) {
+                const el = editables[i];
+                if (
+                  el.getAttribute('aria-readonly') === 'true' ||
+                  (typeof el.closest === 'function' && el.closest('[inert]'))
+                ) {
+                  continue;
+                }
+                // Fast path avoids synchronous layout/reflow via innerText on empty nodes
+                if (
+                  el.textContent &&
+                  el.textContent.trim().length > 0 &&
+                  el.innerText &&
+                  el.innerText.trim().length > 0
+                ) {
+                  return { aborted: true, reason: 'form', faviconChanged: false };
+                }
               }
             }
           }
@@ -1018,7 +1046,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.favIconUrl && pendingFaviconAcks.has(tabId)) {
     resolveFaviconAck(tabId, true);
   }
@@ -1027,13 +1055,17 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     activeMediaCache.delete(tabId);
     setTabActivity(tabId, Date.now());
     scheduleBadgeUpdate();
+    if (tab && !tab.active) {
+      scheduleAlarmRecompute();
+    }
   } else if (changeInfo.discarded !== undefined) {
     scheduleBadgeUpdate();
   }
   if (
     changeInfo.audible === false ||
     changeInfo.pinned === false ||
-    changeInfo.groupId === -1
+    changeInfo.groupId === -1 ||
+    changeInfo.autoDiscardable === true
   ) {
     scheduleAlarmRecompute();
   }
@@ -1569,8 +1601,10 @@ async function whitelistCurrentDomain(tab) {
     return normalized && (hostname === normalized || hostname.endsWith(`.${normalized}`));
   });
   if (!alreadyCovered) {
+    const updated = [...whitelist, hostname];
+    if (!fitsSyncQuota('whitelist', updated)) return;
     try {
-      await chrome.storage.sync.set({ whitelist: [...whitelist, hostname] });
+      await chrome.storage.sync.set({ whitelist: updated });
     } catch {
       // Ignore sync storage quota errors
     }

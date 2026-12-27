@@ -207,7 +207,7 @@
                 Suspend tabs when minimizing window
               </label>
               <p class="field-desc" data-i18n="suspendOnMinimizeDesc">
-                Suspends all eligible tabs when Chrome loses focus
+                Suspends all eligible tabs when Chrome windows are minimized
               </p>
             </div>
             <label class="toggle">
@@ -513,7 +513,7 @@
     </main>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="../utils/shared.js"></script>
   <script src="../utils/i18n.js"></script>

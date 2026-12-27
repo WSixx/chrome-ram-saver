@@ -168,5 +168,8 @@
   "peakSuspendedLabel": { "message": "Recorde simultâneo" },
   "statsBreakdown": { "message": "Auto: {auto} • Manual: {manual}" },
   "statsSessionNow": { "message": "Agora: {tabs} abas ({mb} MB)" },
-  "menuWakeWindowTabs": { "message": "Reativar abas suspensas desta janela" }
+  "menuWakeWindowTabs": { "message": "Reativar abas suspensas desta janela" },
+  "immunityProtected": { "message": "Protegida" },
+  "whitelistQuotaExceeded": { "message": "Limite de armazenamento sincronizado atingido. Remova alguns itens antes de adicionar mais." },
+  "toastWhitelistQuotaExceeded": { "message": "⚠ Limite de armazenamento atingido" }
 }

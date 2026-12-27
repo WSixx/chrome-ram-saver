@@ -168,5 +168,8 @@
   "peakSuspendedLabel": { "message": "Pico simultáneo" },
   "statsBreakdown": { "message": "Auto: {auto} • Manual: {manual}" },
   "statsSessionNow": { "message": "Ahora: {tabs} pestañas ({mb} MB)" },
-  "menuWakeWindowTabs": { "message": "Reactivar pestañas suspendidas de esta ventana" }
+  "menuWakeWindowTabs": { "message": "Reactivar pestañas suspendidas de esta ventana" },
+  "immunityProtected": { "message": "Protegida" },
+  "whitelistQuotaExceeded": { "message": "Límite de almacenamiento sincronizado alcanzado. Elimina algunos elementos antes de añadir más." },
+  "toastWhitelistQuotaExceeded": { "message": "⚠ Límite de almacenamiento alcanzado" }
 }

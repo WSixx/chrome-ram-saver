@@ -168,5 +168,8 @@
   "peakSuspendedLabel": { "message": "Peak simultaneous tabs" },
   "statsBreakdown": { "message": "Auto: {auto} • Manual: {manual}" },
   "statsSessionNow": { "message": "Now: {tabs} tabs ({mb} MB)" },
-  "menuWakeWindowTabs": { "message": "Wake suspended tabs in this window" }
+  "menuWakeWindowTabs": { "message": "Wake suspended tabs in this window" },
+  "immunityProtected": { "message": "Protected" },
+  "whitelistQuotaExceeded": { "message": "Sync storage limit reached. Remove some items before adding more." },
+  "toastWhitelistQuotaExceeded": { "message": "⚠ Sync storage limit reached" }
 }

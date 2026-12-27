@@ -88,9 +88,10 @@ test.describe('Popup', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('global toggle is visible and interactive', async () => {
+  test('global toggle is visible, accessible, and interactive', async () => {
     const toggle = popup.locator('#global-toggle');
     await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-label', /.+/);
 
     const isChecked = await toggle.isChecked();
     // Toggle it and check state changed
@@ -154,16 +155,23 @@ test.describe('Popup', () => {
     await expect(popup.locator('#sys-ram-value')).toContainText('%');
   });
 
-  test('window tabs manager renders status filter pills', async () => {
+  test('window tabs manager renders status filter pills with aria-pressed state', async () => {
     const filters = popup.locator('#tab-filter-pills .filter-pill');
     await expect(filters).toHaveCount(4);
 
+    const allPill = popup.locator('#tab-filter-pills .filter-pill[data-filter="all"]');
     const suspendedPill = popup.locator('#tab-filter-pills .filter-pill[data-filter="suspended"]');
+    await expect(allPill).toHaveAttribute('aria-pressed', 'true');
+    await expect(suspendedPill).toHaveAttribute('aria-pressed', 'false');
+
     await suspendedPill.click();
     await expect(suspendedPill).toHaveClass(/active/);
+    await expect(suspendedPill).toHaveAttribute('aria-pressed', 'true');
+    await expect(allPill).toHaveAttribute('aria-pressed', 'false');
 
     // Restore "All" filter
-    await popup.locator('#tab-filter-pills .filter-pill[data-filter="all"]').click();
+    await allPill.click();
+    await expect(allPill).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('timer select can be changed', async () => {
@@ -401,6 +409,19 @@ test.describe('Options Page', () => {
     // Cleanup: remove the domain
     const removeBtn = options.locator('#whitelist-list .btn-remove').first();
     await removeBtn.click();
+  });
+
+  test('adding localhost with port normalizes and saves to domain whitelist', async () => {
+    await options.locator('.nav-item[data-section="whitelist"]').click();
+    await options.locator('#domain-input').fill('http://localhost:3000');
+    await options.locator('#btn-add-domain').click();
+
+    await expect(options.locator('#domain-input')).toHaveValue('');
+    const listItem = options.locator('#whitelist-list .whitelist-domain', { hasText: /^localhost$/ });
+    await expect(listItem).toBeVisible();
+
+    // Cleanup: remove localhost
+    await options.locator('#whitelist-list .btn-remove[data-value="localhost"]').click();
   });
 
   test('adding invalid URL shows error message', async () => {
