@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.3](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.2...v1.12.3) (2026-12-27)
+
+
+### Performance Improvements
+
+* **sw:** optimize MV3 IPC, startup fast-path, local _favicon, and add benchmark suite ([1f64def](https://github.com/WSixx/chrome-ram-saver/commit/1f64defa4c5ace1acf76d6defa58e472bef9a489))
+
+
+### CI/CD & Tooling
+
+* **perf:** require performance benchmark and regression gate before E2E ([53eba69](https://github.com/WSixx/chrome-ram-saver/commit/53eba69cf1cd8b0a8d74222ee11c6ff8b0ea8bc2))
+
 ## [1.12.2](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.1...v1.12.2) (2026-12-25)
 
 
