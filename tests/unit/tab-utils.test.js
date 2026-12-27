@@ -5,6 +5,8 @@
 
 const {
   normalizeUrl,
+  canonicalizeTabUrl,
+  findDuplicateTabs,
   extractHostname,
   compileWhitelist,
   findMatchingDomain,
@@ -270,5 +272,38 @@ describe('compileWhitelist()', () => {
     expect(findMatchingUrl('https://example.com:8080/app/item', nested))
       .toBe('https://example.com:8080/app');
     expect(normalizeUrl('https://example.com:443/a/../b/')).toBe('https://example.com/b');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// canonicalizeTabUrl() & findDuplicateTabs()
+// ---------------------------------------------------------------------------
+describe('canonicalizeTabUrl() & findDuplicateTabs()', () => {
+  test('canonicalizeTabUrl() preserves query strings while stripping hash fragments', () => {
+    expect(canonicalizeTabUrl('https://youtube.com/watch?v=abc#t=10'))
+      .toBe('https://youtube.com/watch?v=abc');
+    expect(canonicalizeTabUrl('https://youtube.com/watch?v=xyz'))
+      .toBe('https://youtube.com/watch?v=xyz');
+    expect(canonicalizeTabUrl('https://example.com/#top')).toBe('https://example.com');
+    expect(canonicalizeTabUrl('chrome://extensions')).toBe('');
+  });
+
+  test('findDuplicateTabs() keeps highest-priority tab and never merges distinct query URLs', () => {
+    const tabs = [
+      { id: 1, index: 0, url: 'https://example.com/page#one', active: false, pinned: false, discarded: true },
+      { id: 2, index: 1, url: 'https://example.com/page#two', active: true, pinned: false, discarded: false },
+      { id: 3, index: 2, url: 'https://youtube.com/watch?v=1', active: false, pinned: false, discarded: false },
+      { id: 4, index: 3, url: 'https://youtube.com/watch?v=2', active: false, pinned: false, discarded: false },
+      { id: 5, index: 4, url: 'https://docs.example.com/', active: false, pinned: true, discarded: false },
+      { id: 6, index: 5, url: 'https://docs.example.com', active: false, pinned: false, discarded: false },
+      { id: 7, index: 6, url: 'chrome://newtab', active: false, pinned: false, discarded: false },
+      { id: 8, index: 7, url: 'chrome://newtab', active: false, pinned: false, discarded: false },
+    ];
+
+    const res = findDuplicateTabs(tabs);
+    // Keeps active tab 2 (marks tab 1 as duplicate) and pinned tab 5 (marks tab 6 as duplicate)
+    // Distinct YouTube videos (3 vs 4) and system tabs (7 vs 8) are NOT duplicates
+    expect(res.duplicateTabIds).toEqual([1, 6]);
+    expect(res.groups).toHaveLength(2);
   });
 });

@@ -23,6 +23,8 @@ const {
   isPaused,
   isMemoryAboveThreshold,
   getLocalDateKey,
+  updateDailyHistory,
+  findDuplicateTabs,
   sanitizeSettings,
   compileWhitelist,
   findMatchingDomain,
@@ -668,6 +670,7 @@ function recordSuspensions(count, source = 'auto', knownDiscardedCount = null) {
           'autoSuspendedTotal',
           'manualSuspendedTotal',
           'dailyStats',
+          'dailyHistory',
           'peakSuspendedTabs'
         ]),
         knownDiscardedCount === null
@@ -687,6 +690,7 @@ function recordSuspensions(count, source = 'auto', knownDiscardedCount = null) {
         ? stored.dailyStats.count || 0
         : 0;
       const dailyStats = { date: today, count: prevDaily + count };
+      const dailyHistory = updateDailyHistory(stored.dailyHistory, today, count);
       const peakSuspendedTabs = Math.max(
         stored.peakSuspendedTabs || 0,
         currentDiscarded
@@ -698,6 +702,7 @@ function recordSuspensions(count, source = 'auto', knownDiscardedCount = null) {
         autoSuspendedTotal,
         manualSuspendedTotal,
         dailyStats,
+        dailyHistory,
         peakSuspendedTabs
       });
     })
@@ -1449,6 +1454,52 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((err) => sendResponse({ woken: 0, error: err?.message }));
     return true;
   }
+  if (message.action === 'suspendWindowTabs') {
+    const validWindowId =
+      message.windowId === undefined ||
+      (Number.isInteger(message.windowId) && message.windowId >= 0);
+    if (!validWindowId) {
+      sendResponse({ suspended: 0, error: 'invalid_window_id' });
+      return false;
+    }
+    suspendWindowTabs(message.windowId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ suspended: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'suspendGroupTabs') {
+    if (!Number.isInteger(message.groupId) || message.groupId < 0) {
+      sendResponse({ suspended: 0, error: 'invalid_group_id' });
+      return false;
+    }
+    suspendTabsInGroup(message.groupId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ suspended: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'wakeGroupTabs') {
+    if (!Number.isInteger(message.groupId) || message.groupId < 0) {
+      sendResponse({ woken: 0, error: 'invalid_group_id' });
+      return false;
+    }
+    wakeTabsInGroup(message.groupId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ woken: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'closeDuplicateTabs') {
+    const validWindowId =
+      message.windowId === undefined ||
+      (Number.isInteger(message.windowId) && message.windowId >= 0);
+    if (!validWindowId) {
+      sendResponse({ closed: 0, error: 'invalid_window_id' });
+      return false;
+    }
+    closeDuplicateTabsInWindow(message.windowId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ closed: 0, error: err?.message }));
+    return true;
+  }
   if (message.action === 'pauseAutoSuspend') {
     const rawMinutes = Number(message.minutes);
     const minutes = Number.isFinite(rawMinutes)
@@ -1485,6 +1536,7 @@ async function getStats() {
       'autoSuspendedTotal',
       'manualSuspendedTotal',
       'dailyStats',
+      'dailyHistory',
       'peakSuspendedTabs'
     ])
   ]);
@@ -1503,6 +1555,7 @@ async function getStats() {
     autoSuspendedTotal: stored.autoSuspendedTotal || 0,
     manualSuspendedTotal: stored.manualSuspendedTotal || 0,
     suspendedToday,
+    dailyHistory: stored.dailyHistory || {},
     peakSuspendedTabs,
     peakSavedMB: peakSuspendedTabs * RAM_PER_TAB_MB
   };
@@ -1556,6 +1609,95 @@ async function suspendOtherTabsInWindow(windowId, activeTabId) {
   if (suspended > 0) {
     const discardedCount = await recordSuspensions(suspended, 'manual');
     await updateBadge(discardedCount);
+  }
+  return { suspended };
+}
+
+async function suspendWindowTabs(windowId) {
+  const query = windowId !== undefined
+    ? { windowId, active: true }
+    : { currentWindow: true, active: true };
+  const [activeTab] = await chrome.tabs.query(query);
+  const targetWindowId = windowId !== undefined ? windowId : activeTab?.windowId;
+  if (targetWindowId === undefined) return { suspended: 0 };
+  return suspendOtherTabsInWindow(targetWindowId, activeTab?.id);
+}
+
+async function suspendTabsInGroup(groupId) {
+  const [tabs, settings] = await Promise.all([
+    chrome.tabs.query({ groupId, discarded: false }),
+    getSettings(),
+    ensureSessionCache()
+  ]);
+  const now = Date.now();
+  // Explicit user request to suspend a specific group overrides noSuspendGrouped
+  const groupSettings = settings.noSuspendGrouped
+    ? { ...settings, noSuspendGrouped: false }
+    : settings;
+
+  const eligibleTabs = [];
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    const isExempt = sessionExemptSet.has(tab.id);
+    if (isTabEligible(tab, groupSettings, now, now, true, isExempt, false, compiledWhitelist).eligible) {
+      eligibleTabs.push(tab);
+    }
+  }
+
+  const { suspended } = await suspendTabsWithPool(eligibleTabs, groupSettings, true, true, true);
+  if (suspended > 0) {
+    const discardedCount = await recordSuspensions(suspended, 'manual');
+    await updateBadge(discardedCount);
+  }
+  return { suspended };
+}
+
+async function wakeTabsInGroup(groupId) {
+  const discardedTabs = await chrome.tabs.query({ groupId, discarded: true });
+  if (!discardedTabs.length) return { woken: 0 };
+
+  let woken = 0;
+  await Promise.all(
+    discardedTabs.map(async (tab) => {
+      try {
+        await chrome.tabs.reload(tab.id);
+        woken++;
+      } catch {
+        // Ignore tabs closed concurrently
+      }
+    })
+  );
+
+  if (woken > 0) {
+    await updateBadge();
+  }
+  return { woken };
+}
+
+async function closeDuplicateTabsInWindow(windowId) {
+  const query = windowId !== undefined ? { windowId } : { currentWindow: true };
+  const tabs = await chrome.tabs.query(query);
+  const { duplicateTabIds } = findDuplicateTabs(tabs);
+  if (duplicateTabIds.length === 0) return { closed: 0 };
+
+  try {
+    await chrome.tabs.remove(duplicateTabIds);
+    await updateBadge();
+    return { closed: duplicateTabIds.length };
+  } catch {
+    let closed = 0;
+    await Promise.all(
+      duplicateTabIds.map(async (id) => {
+        try {
+          await chrome.tabs.remove(id);
+          closed++;
+        } catch {
+          // Ignore already closed tabs
+        }
+      })
+    );
+    if (closed > 0) await updateBadge();
+    return { closed };
   }
 }
 

@@ -9,6 +9,11 @@ const {
   normalizeDomain,
   isValidUrl,
   normalizeUrl,
+  parseBatchDomains,
+  parseBatchUrls,
+  serializeSettingsBackup,
+  parseSettingsBackup,
+  sanitizeSettings,
   estimateSyncItemBytes,
   fitsSyncQuota,
 } = require('../../utils/shared');
@@ -152,5 +157,59 @@ describe('estimateSyncItemBytes() & fitsSyncQuota()', () => {
     const huge = Array.from({ length: 120 }, (_, i) => `https://app-${i}.example.com/${'a'.repeat(80)}`);
     expect(estimateSyncItemBytes('whitelistUrls', huge)).toBeGreaterThan(SYNC_ITEM_QUOTA_BYTES);
     expect(fitsSyncQuota('whitelistUrls', huge)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Batch whitelist parsers & JSON settings backup/restore
+// ---------------------------------------------------------------------------
+describe('parseBatchDomains() & parseBatchUrls()', () => {
+  test('parses, normalizes, deduplicates, and separates invalid domains', () => {
+    const res = parseBatchDomains('GitHub.com, https://www.github.com/org, localhost:3000; bad-host\n192.168.1.5:8080');
+    expect(res.valid).toEqual(['github.com', 'localhost', '192.168.1.5']);
+    expect(res.invalid).toEqual(['bad-host']);
+  });
+
+  test('parses, normalizes, deduplicates, and separates invalid URLs', () => {
+    const res = parseBatchUrls('https://app.example.com/a/?q=1 https://app.example.com/a\nftp://bad.com, http://localhost:3000/dev/');
+    expect(res.valid).toEqual(['https://app.example.com/a', 'http://localhost:3000/dev']);
+    expect(res.invalid).toEqual(['ftp://bad.com']);
+  });
+});
+
+describe('serializeSettingsBackup() & parseSettingsBackup()', () => {
+  test('round-trips sanitized settings envelope and preserves valid theme', () => {
+    const backup = serializeSettingsBackup(
+      { enabled: false, thresholdMinutes: 45, theme: 'dark', whitelist: ['GitHub.COM', 'localhost'] },
+      '1.12.5'
+    );
+    expect(backup.schema).toBe('ram-saver-backup');
+    expect(backup.schemaVersion).toBe(1);
+    expect(backup.appVersion).toBe('1.12.5');
+
+    const parsed = parseSettingsBackup(JSON.stringify(backup));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.settings.enabled).toBe(false);
+    expect(parsed.settings.thresholdMinutes).toBe(45);
+    expect(parsed.settings.theme).toBe('dark');
+    expect(parsed.settings.whitelist).toEqual(['github.com', 'localhost']);
+  });
+
+  test('rejects invalid JSON, wrong schema, and strips bad whitelist entries', () => {
+    expect(parseSettingsBackup('{broken')).toEqual({ ok: false, error: 'invalid_json' });
+    expect(parseSettingsBackup({ schema: 'other-ext', settings: { enabled: true } }))
+      .toEqual({ ok: false, error: 'invalid_format' });
+    expect(parseSettingsBackup({ unknownOnly: 1 })).toEqual({ ok: false, error: 'invalid_format' });
+
+    const cleaned = parseSettingsBackup({
+      theme: 'neon-invalid',
+      whitelist: ['GitHub.com', 'github.com', 'not-valid'],
+      whitelistUrls: ['https://a.example.com/p/', 'https://a.example.com/p?x=1', 'javascript:alert(1)'],
+    });
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.settings.theme).toBe('auto');
+    expect(cleaned.settings.whitelist).toEqual(['github.com']);
+    expect(cleaned.settings.whitelistUrls).toEqual(['https://a.example.com/p']);
+    expect(sanitizeSettings({ theme: 'light' }).theme).toBe('light');
   });
 });

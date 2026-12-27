@@ -276,6 +276,21 @@
           </div>
         </div>
 
+        <!-- Theme -->
+        <div class="card">
+          <div class="field row">
+            <div class="field-info">
+              <label class="field-label" for="opt-theme" data-i18n="themeLabel">Theme</label>
+              <p class="field-desc" data-i18n="themeDesc">Choose light, dark, or match your system.</p>
+            </div>
+            <select id="opt-theme" class="select">
+              <option value="auto" data-i18n="themeAuto">Auto (system)</option>
+              <option value="light" data-i18n="themeLight">Light</option>
+              <option value="dark" data-i18n="themeDark">Dark</option>
+            </select>
+          </div>
+        </div>
+
         <!-- Language -->
         <div class="card">
           <div class="field row">
@@ -289,6 +304,26 @@
               <option value="pt_BR" data-i18n="languagePtBr">Português (Brasil)</option>
               <option value="es"    data-i18n="languageEs">Español</option>
             </select>
+          </div>
+        </div>
+
+        <!-- Local Backup & Restore -->
+        <div class="card">
+          <div class="field col">
+            <div class="field-info">
+              <label class="field-label" data-i18n="backupTitle">Backup & Restore</label>
+              <p class="field-desc" data-i18n="backupDesc">Export or import your settings and whitelist locally as a JSON file.</p>
+            </div>
+            <div class="backup-actions">
+              <button type="button" class="btn-secondary" id="btn-export-settings" data-i18n="exportSettingsBtn">
+                Export JSON
+              </button>
+              <button type="button" class="btn-secondary" id="btn-import-settings" data-i18n="importSettingsBtn">
+                Import JSON
+              </button>
+              <input type="file" id="import-settings-file" class="hidden" accept=".json,application/json" />
+            </div>
+            <p class="field-error" id="backup-error"></p>
           </div>
         </div>
       </section>
@@ -392,6 +427,15 @@
       <section id="whitelist" class="section hidden">
         <h2 class="section-title" data-i18n="sectionWhitelist">Whitelist</h2>
 
+        <!-- Whitelist quick filter -->
+        <div class="card whitelist-search-card">
+          <div class="input-row whitelist-search-row">
+            <input type="text" id="whitelist-search-input" class="text-input"
+              data-i18n-placeholder="whitelistSearchPlaceholder" placeholder="Filter domains and URLs…"
+              autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+
         <!-- Domains -->
         <div class="card">
           <h3 class="sub-title" data-i18n="whitelistDomainsTitle">Excluded Domains</h3>
@@ -403,6 +447,7 @@
               data-i18n-placeholder="addDomainPlaceholder" placeholder="e.g. github.com" />
             <button class="btn-add" id="btn-add-domain" data-i18n="addBtn">Add</button>
           </div>
+          <p class="field-hint" data-i18n="whitelistBatchHint">Tip: paste multiple items separated by commas or spaces.</p>
           <p class="field-error" id="domain-error"></p>
           <ul class="whitelist-list" id="whitelist-list"></ul>
           <p class="empty-msg hidden" id="whitelist-empty" data-i18n="noWhitelist">No domains added yet.</p>
@@ -476,6 +521,18 @@
             <div class="stat-label" data-i18n="peakSuspendedLabel">Peak simultaneous tabs</div>
             <div class="stat-sub" id="stat-peak-mb"></div>
           </div>
+        </div>
+
+        <!-- 7-Day Suspension History Chart -->
+        <div class="card history-card" id="stats-history-card">
+          <div class="history-header">
+            <div>
+              <div class="field-label" data-i18n="statsHistoryTitle">Last 7 Days</div>
+              <p class="field-desc" data-i18n="statsHistoryDesc">Daily tabs suspended locally on this device</p>
+            </div>
+            <span class="history-total-badge" id="stats-history-total">0</span>
+          </div>
+          <div class="history-chart" id="stats-history-chart" role="img" data-i18n-aria-label="statsHistoryTitle"></div>
         </div>
 
         <div class="card stats-note-card">

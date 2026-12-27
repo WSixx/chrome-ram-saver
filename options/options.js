@@ -6,15 +6,43 @@ const {
   DEFAULT_SETTINGS,
   RAM_PER_TAB_MB,
   MAX_WHITELIST_ITEMS,
+  SUPPORTED_THEMES,
   isValidDomain,
   normalizeDomain,
   isValidUrl,
   normalizeUrl,
+  parseBatchDomains,
+  parseBatchUrls,
+  serializeSettingsBackup,
+  parseSettingsBackup,
   fitsSyncQuota,
   sanitizeSettings,
   calculateMemoryUsage,
-  getLocalDateKey
+  getLocalDateKey,
+  buildRecentDailySeries
 } = globalThis.RamSaverUtils;
+
+function applyTheme(theme) {
+  const safeTheme = SUPPORTED_THEMES.includes(theme) ? theme : 'auto';
+  if (safeTheme === 'auto') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.dataset.theme = safeTheme;
+  }
+  try {
+    localStorage.setItem('ramSaverTheme', safeTheme);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+// Synchronous theme hint before first paint (zero flash)
+try {
+  const cachedTheme = localStorage.getItem('ramSaverTheme');
+  if (cachedTheme) applyTheme(cachedTheme);
+} catch {
+  // Ignore storage restrictions
+}
 
 // ---------------------------------------------------------------------------
 // DOM refs
@@ -32,7 +60,12 @@ const optNoMedia             = document.getElementById('opt-no-media');
 const optSuspendMin          = document.getElementById('opt-suspend-minimize');
 const optShowBadge           = document.getElementById('opt-show-badge');
 const optMarkTitle           = document.getElementById('opt-mark-title');
+const optTheme               = document.getElementById('opt-theme');
 const optLang                = document.getElementById('opt-lang');
+const btnExportSettings      = document.getElementById('btn-export-settings');
+const btnImportSettings      = document.getElementById('btn-import-settings');
+const importSettingsFile     = document.getElementById('import-settings-file');
+const backupError            = document.getElementById('backup-error');
 const optLazy                = document.getElementById('opt-lazy');
 const optTabLimit            = document.getElementById('opt-tab-limit');
 const optTabLimitCount       = document.getElementById('opt-tab-limit-count');
@@ -42,6 +75,7 @@ const optMemThreshold        = document.getElementById('opt-mem-threshold');
 const optMemThresholdPct     = document.getElementById('opt-mem-threshold-pct');
 const memThresholdControl    = document.getElementById('mem-threshold-control');
 const advSysRamHint          = document.getElementById('adv-sys-ram-hint');
+const whitelistSearchInput   = document.getElementById('whitelist-search-input');
 const domainInput            = document.getElementById('domain-input');
 const btnAddDomain           = document.getElementById('btn-add-domain');
 const domainError            = document.getElementById('domain-error');
@@ -64,6 +98,8 @@ const statSessionSummary     = document.getElementById('stat-session-summary');
 const statTodayTabs          = document.getElementById('stat-today-tabs');
 const statPeakTabs           = document.getElementById('stat-peak-tabs');
 const statPeakMb             = document.getElementById('stat-peak-mb');
+const statsHistoryTotal      = document.getElementById('stats-history-total');
+const statsHistoryChart      = document.getElementById('stats-history-chart');
 const statsEstimationNote    = document.getElementById('stats-estimation-note');
 const btnResetStats          = document.getElementById('btn-reset-stats');
 const brandVersion           = document.getElementById('brand-version');
@@ -172,11 +208,21 @@ function applySelectI18n(selectEl) {
   });
 }
 
+let _whitelistDomains = [];
+let _whitelistUrls = [];
+let _whitelistFilter = '';
+
 // ---------------------------------------------------------------------------
-// Render: domain whitelist (DocumentFragment + Event Delegation)
+// Render: domain whitelist (DocumentFragment + Event Delegation + Live Filter)
 // ---------------------------------------------------------------------------
 function renderWhitelist(list) {
-  if (!list?.length) {
+  _whitelistDomains = Array.isArray(list) ? list : [];
+  const q = _whitelistFilter.toLowerCase();
+  const filtered = q
+    ? _whitelistDomains.filter((d) => d.toLowerCase().includes(q))
+    : _whitelistDomains;
+
+  if (!filtered.length) {
     whitelistList.replaceChildren();
     whitelistEmpty.classList.remove('hidden');
     return;
@@ -184,8 +230,8 @@ function renderWhitelist(list) {
   whitelistEmpty.classList.add('hidden');
 
   const fragment = document.createDocumentFragment();
-  for (let i = 0; i < list.length; i++) {
-    const domain = list[i];
+  for (let i = 0; i < filtered.length; i++) {
+    const domain = filtered[i];
     const li = document.createElement('li');
     li.className = 'whitelist-item';
 
@@ -221,10 +267,16 @@ whitelistList.addEventListener('click', async (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// Render: URL whitelist (DocumentFragment + Event Delegation)
+// Render: URL whitelist (DocumentFragment + Event Delegation + Live Filter)
 // ---------------------------------------------------------------------------
 function renderUrlWhitelist(urls) {
-  if (!urls?.length) {
+  _whitelistUrls = Array.isArray(urls) ? urls : [];
+  const q = _whitelistFilter.toLowerCase();
+  const filtered = q
+    ? _whitelistUrls.filter((u) => u.toLowerCase().includes(q))
+    : _whitelistUrls;
+
+  if (!filtered.length) {
     whitelistUrlList.replaceChildren();
     whitelistUrlEmp.classList.remove('hidden');
     return;
@@ -232,8 +284,8 @@ function renderUrlWhitelist(urls) {
   whitelistUrlEmp.classList.add('hidden');
 
   const fragment = document.createDocumentFragment();
-  for (let i = 0; i < urls.length; i++) {
-    const url = urls[i];
+  for (let i = 0; i < filtered.length; i++) {
+    const url = filtered[i];
     const display = url.replace(/^https?:\/\//, '');
     const li = document.createElement('li');
     li.className = 'whitelist-item';
@@ -256,6 +308,12 @@ function renderUrlWhitelist(urls) {
   }
   whitelistUrlList.replaceChildren(fragment);
 }
+
+whitelistSearchInput?.addEventListener('input', (e) => {
+  _whitelistFilter = e.target.value.trim();
+  renderWhitelist(_whitelistDomains);
+  renderUrlWhitelist(_whitelistUrls);
+});
 
 whitelistUrlList.addEventListener('click', async (e) => {
   const btn = e.target.closest('.btn-remove');
@@ -280,18 +338,50 @@ async function addDomain() {
   const raw = domainInput.value.trim();
   domainError.textContent = '';
   if (!raw) return;
-  if (!isValidDomain(raw)) { domainError.textContent = I18n.t('invalidDomain'); return; }
-  const domain = normalizeDomain(raw);
-  const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
-  if (whitelist.length >= MAX_WHITELIST_ITEMS) {
-    domainError.textContent = I18n.t('whitelistQuotaExceeded');
+
+  const isBatch = /[\r\n,;\s]/.test(raw);
+  if (!isBatch) {
+    if (!isValidDomain(raw)) { domainError.textContent = I18n.t('invalidDomain'); return; }
+    const domain = normalizeDomain(raw);
+    const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
+    if (whitelist.length >= MAX_WHITELIST_ITEMS) {
+      domainError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    if (whitelist.some((d) => d.toLowerCase() === domain)) {
+      domainError.textContent = I18n.t('domainExists'); return;
+    }
+    const updated = [...whitelist, domain];
+    if (!fitsSyncQuota('whitelist', updated)) {
+      domainError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    try {
+      await chrome.storage.sync.set({ whitelist: updated });
+    } catch {
+      domainError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    domainInput.value = '';
+    renderWhitelist(updated);
+    showToast(I18n.t('toastDomainAdded', { domain }));
     return;
   }
-  if (whitelist.some((d) => d.toLowerCase() === domain)) {
-    domainError.textContent = I18n.t('domainExists'); return;
+
+  const { valid, invalid } = parseBatchDomains(raw);
+  if (valid.length === 0) {
+    domainError.textContent = I18n.t('invalidDomain');
+    return;
   }
-  const updated = [...whitelist, domain];
-  if (!fitsSyncQuota('whitelist', updated)) {
+  const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
+  const existing = new Set(whitelist.map((d) => d.toLowerCase()));
+  const toAdd = valid.filter((d) => !existing.has(d));
+  if (toAdd.length === 0) {
+    domainError.textContent = I18n.t('domainExists');
+    return;
+  }
+  const updated = [...whitelist, ...toAdd];
+  if (updated.length > MAX_WHITELIST_ITEMS || !fitsSyncQuota('whitelist', updated)) {
     domainError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
@@ -303,11 +393,14 @@ async function addDomain() {
   }
   domainInput.value = '';
   renderWhitelist(updated);
-  showToast(I18n.t('toastDomainAdded', { domain }));
+  if (invalid.length > 0) {
+    domainError.textContent = I18n.t('batchSkippedInvalid', { count: invalid.length });
+  }
+  showToast(I18n.t('toastBatchAdded', { count: toAdd.length }));
 }
 
 // ---------------------------------------------------------------------------
-// Add URL
+// Add URL (supports single or batch comma/space/newline paste)
 // ---------------------------------------------------------------------------
 btnAddUrl.addEventListener('click', addUrl);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addUrl(); });
@@ -316,18 +409,50 @@ async function addUrl() {
   const raw = urlInput.value.trim();
   urlError.textContent = '';
   if (!raw) return;
-  if (!isValidUrl(raw)) { urlError.textContent = I18n.t('invalidUrl'); return; }
-  const normalized = normalizeUrl(raw);
-  const { whitelistUrls = [] } = await chrome.storage.sync.get('whitelistUrls');
-  if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) {
-    urlError.textContent = I18n.t('whitelistQuotaExceeded');
+
+  const isBatch = /[\r\n,;\s]/.test(raw);
+  if (!isBatch) {
+    if (!isValidUrl(raw)) { urlError.textContent = I18n.t('invalidUrl'); return; }
+    const normalized = normalizeUrl(raw);
+    const { whitelistUrls = [] } = await chrome.storage.sync.get('whitelistUrls');
+    if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) {
+      urlError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    if (whitelistUrls.some((u) => normalizeUrl(u) === normalized)) {
+      urlError.textContent = I18n.t('urlExists'); return;
+    }
+    const updated = [...whitelistUrls, normalized];
+    if (!fitsSyncQuota('whitelistUrls', updated)) {
+      urlError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    try {
+      await chrome.storage.sync.set({ whitelistUrls: updated });
+    } catch {
+      urlError.textContent = I18n.t('whitelistQuotaExceeded');
+      return;
+    }
+    urlInput.value = '';
+    renderUrlWhitelist(updated);
+    showToast(I18n.t('toastUrlAdded'));
     return;
   }
-  if (whitelistUrls.some((u) => normalizeUrl(u) === normalized)) {
-    urlError.textContent = I18n.t('urlExists'); return;
+
+  const { valid, invalid } = parseBatchUrls(raw);
+  if (valid.length === 0) {
+    urlError.textContent = I18n.t('invalidUrl');
+    return;
   }
-  const updated = [...whitelistUrls, normalized];
-  if (!fitsSyncQuota('whitelistUrls', updated)) {
+  const { whitelistUrls = [] } = await chrome.storage.sync.get('whitelistUrls');
+  const existing = new Set(whitelistUrls.map((u) => normalizeUrl(u)));
+  const toAdd = valid.filter((u) => !existing.has(u));
+  if (toAdd.length === 0) {
+    urlError.textContent = I18n.t('urlExists');
+    return;
+  }
+  const updated = [...whitelistUrls, ...toAdd];
+  if (updated.length > MAX_WHITELIST_ITEMS || !fitsSyncQuota('whitelistUrls', updated)) {
     urlError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
@@ -339,7 +464,10 @@ async function addUrl() {
   }
   urlInput.value = '';
   renderUrlWhitelist(updated);
-  showToast(I18n.t('toastUrlAdded'));
+  if (invalid.length > 0) {
+    urlError.textContent = I18n.t('batchSkippedInvalid', { count: invalid.length });
+  }
+  showToast(I18n.t('toastBatchAdded', { count: toAdd.length }));
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +514,61 @@ function formatEstimatedRam(mb) {
   return `${mb.toLocaleString()} MB`;
 }
 
+function renderDailyHistoryChart(history, dailyStats) {
+  if (!statsHistoryChart) return;
+  const series = buildRecentDailySeries(history, dailyStats);
+  let maxCount = 0;
+  let totalWeek = 0;
+  for (let i = 0; i < series.length; i++) {
+    if (series[i].count > maxCount) maxCount = series[i].count;
+    totalWeek += series[i].count;
+  }
+
+  if (statsHistoryTotal) {
+    statsHistoryTotal.textContent = totalWeek.toLocaleString();
+  }
+
+  const locale = document.documentElement.lang || 'en';
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+  const fragment = document.createDocumentFragment();
+
+  for (let i = 0; i < series.length; i++) {
+    const entry = series[i];
+    const [y, m, d] = entry.dateKey.split('-').map(Number);
+    const label = entry.isToday
+      ? I18n.t('historyToday')
+      : fmt.format(new Date(y, m - 1, d)).replace(/\.$/, '');
+    const pct = maxCount > 0 ? Math.max(6, Math.round((entry.count / maxCount) * 100)) : 6;
+
+    const col = document.createElement('div');
+    col.className = entry.isToday ? 'history-col is-today' : 'history-col';
+    col.title = `${entry.dateKey}: ${entry.count}`;
+
+    const countEl = document.createElement('span');
+    countEl.className = 'history-count';
+    countEl.textContent = String(entry.count);
+
+    const track = document.createElement('div');
+    track.className = 'history-bar-track';
+
+    const fill = document.createElement('div');
+    fill.className = entry.count === 0 ? 'history-bar-fill is-empty' : 'history-bar-fill';
+    fill.style.height = `${pct}%`;
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'history-label';
+    labelEl.textContent = label;
+
+    track.appendChild(fill);
+    col.appendChild(countEl);
+    col.appendChild(track);
+    col.appendChild(labelEl);
+    fragment.appendChild(col);
+  }
+
+  statsHistoryChart.replaceChildren(fragment);
+}
+
 async function loadStats() {
   const today = getLocalDateKey();
   const [stored, discardedTabs, memInfo] = await Promise.all([
@@ -394,6 +577,7 @@ async function loadStats() {
       'autoSuspendedTotal',
       'manualSuspendedTotal',
       'dailyStats',
+      'dailyHistory',
       'peakSuspendedTabs'
     ]),
     chrome.tabs.query({ discarded: true }).catch(() => []),
@@ -433,6 +617,8 @@ async function loadStats() {
     statPeakMb.textContent = formatEstimatedRam(peakTabs * RAM_PER_TAB_MB);
   }
 
+  renderDailyHistoryChart(stored.dailyHistory, stored.dailyStats);
+
   const usage = calculateMemoryUsage(memInfo);
   if (statsSysRamCard && usage) {
     statsSysRamCard.classList.remove('hidden');
@@ -462,10 +648,127 @@ btnResetStats.addEventListener('click', async () => {
     autoSuspendedTotal: 0,
     manualSuspendedTotal: 0,
     dailyStats: { date: getLocalDateKey(), count: 0 },
+    dailyHistory: {},
     peakSuspendedTabs: 0
   });
   loadStats();
   showToast(I18n.t('toastStatsReset'));
+});
+
+// ---------------------------------------------------------------------------
+// Theme selector (instant apply, zero reload)
+// ---------------------------------------------------------------------------
+optTheme?.addEventListener('change', async () => {
+  const theme = SUPPORTED_THEMES.includes(optTheme.value) ? optTheme.value : 'auto';
+  applyTheme(theme);
+  await chrome.storage.sync.set({ theme });
+  showToast(I18n.t('toastSaved'));
+});
+
+// ---------------------------------------------------------------------------
+// Local JSON Backup & Restore (zero network, strictly sanitized)
+// ---------------------------------------------------------------------------
+function applySettingsToForm(settings) {
+  optEnable.checked        = settings.enabled;
+  optNoAudio.checked       = settings.noSuspendAudio;
+  optNoPinned.checked      = settings.noSuspendPinned;
+  optNoForms.checked       = settings.noSuspendForms;
+  optNoGrouped.checked     = settings.noSuspendGrouped;
+  if (optNoOffline) optNoOffline.checked = settings.noSuspendOffline;
+  if (optNoMedia) optNoMedia.checked = settings.noSuspendMedia;
+  optSuspendMin.checked    = settings.suspendOnMinimize;
+  optShowBadge.checked     = settings.showBadge;
+  optMarkTitle.checked     = settings.markSuspendedTitle;
+  optLazy.checked          = settings.lazyLoadStartup;
+  optTabLimit.checked      = settings.activeTabLimit;
+  optTabLimitCount.value   = settings.activeTabLimitCount;
+  optAggressive.checked    = settings.aggressiveMode;
+  if (optMemThreshold) optMemThreshold.checked = settings.memoryThresholdEnabled;
+  if (optMemThresholdPct) optMemThresholdPct.value = settings.memoryThresholdPercent;
+
+  optTimer.value = settings.thresholdMinutes;
+  updateSlider(settings.thresholdMinutes);
+
+  if (optTheme) {
+    optTheme.value = settings.theme;
+    applyTheme(settings.theme);
+  }
+
+  const langOpt = optLang.querySelector(`option[value="${settings.userLanguage}"]`);
+  if (langOpt) langOpt.selected = true;
+
+  updateTabLimitVisibility();
+  updateMemThresholdVisibility();
+  renderWhitelist(settings.whitelist);
+  renderUrlWhitelist(settings.whitelistUrls);
+}
+
+btnExportSettings?.addEventListener('click', async () => {
+  if (backupError) backupError.textContent = '';
+  const raw = await chrome.storage.sync.get(DEFAULT_SETTINGS);
+  const { version } = chrome.runtime.getManifest();
+  const payload = serializeSettingsBackup(raw, version);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `ram-saver-backup-${getLocalDateKey()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(I18n.t('toastBackupExported'));
+});
+
+btnImportSettings?.addEventListener('click', () => {
+  if (backupError) backupError.textContent = '';
+  if (importSettingsFile) {
+    importSettingsFile.value = '';
+    importSettingsFile.click();
+  }
+});
+
+importSettingsFile?.addEventListener('change', async () => {
+  const file = importSettingsFile.files?.[0];
+  if (!file) return;
+  if (backupError) backupError.textContent = '';
+
+  if (file.size > 1024 * 1024) {
+    if (backupError) backupError.textContent = I18n.t('backupInvalidFile');
+    return;
+  }
+
+  let text = '';
+  try {
+    text = await file.text();
+  } catch {
+    if (backupError) backupError.textContent = I18n.t('backupInvalidFile');
+    return;
+  }
+
+  const parsed = parseSettingsBackup(text);
+  if (!parsed.ok) {
+    if (backupError) {
+      backupError.textContent = parsed.error === 'quota_exceeded'
+        ? I18n.t('whitelistQuotaExceeded')
+        : I18n.t('backupInvalidFile');
+    }
+    return;
+  }
+
+  const prevLang = optLang.value;
+  try {
+    await chrome.storage.sync.set(parsed.settings);
+  } catch {
+    if (backupError) backupError.textContent = I18n.t('whitelistQuotaExceeded');
+    return;
+  }
+
+  applySettingsToForm(parsed.settings);
+  showToast(I18n.t('toastBackupImported'));
+  if (parsed.settings.userLanguage !== prevLang) {
+    setTimeout(() => window.location.reload(), 400);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -551,6 +854,7 @@ async function init() {
   await I18n.init(settings.userLanguage);
   I18n.apply();
   applySelectI18n(optLang);
+  if (optTheme) applySelectI18n(optTheme);
   document.title = I18n.t('settingsTitle');
   if (statsEstimationNote) {
     statsEstimationNote.textContent = I18n.t('statsEstimationNote', { mb: RAM_PER_TAB_MB });
@@ -559,35 +863,7 @@ async function init() {
   renderShortcuts(commands);
   handleHash();
 
-  optEnable.checked        = settings.enabled;
-  optNoAudio.checked       = settings.noSuspendAudio;
-  optNoPinned.checked      = settings.noSuspendPinned;
-  optNoForms.checked       = settings.noSuspendForms;
-  optNoGrouped.checked     = settings.noSuspendGrouped;
-  if (optNoOffline) optNoOffline.checked = settings.noSuspendOffline;
-  if (optNoMedia) optNoMedia.checked = settings.noSuspendMedia;
-  optSuspendMin.checked    = settings.suspendOnMinimize;
-  optShowBadge.checked     = settings.showBadge;
-  optMarkTitle.checked     = settings.markSuspendedTitle;
-  optLazy.checked          = settings.lazyLoadStartup;
-  optTabLimit.checked      = settings.activeTabLimit;
-  optTabLimitCount.value   = settings.activeTabLimitCount;
-  optAggressive.checked    = settings.aggressiveMode;
-  if (optMemThreshold) optMemThreshold.checked = settings.memoryThresholdEnabled;
-  if (optMemThresholdPct) optMemThresholdPct.value = settings.memoryThresholdPercent;
-
-  // Timer slider
-  const mins = settings.thresholdMinutes;
-  optTimer.value = mins;
-  updateSlider(mins);
-
-  // Language
-  const langOpt = optLang.querySelector(`option[value="${settings.userLanguage}"]`);
-  if (langOpt) langOpt.selected = true;
-
-  // Sub-control visibility
-  updateTabLimitVisibility();
-  updateMemThresholdVisibility();
+  applySettingsToForm(settings);
 
   // Wire up toggles
   makeToggle(optEnable, 'enabled');
@@ -603,9 +879,6 @@ async function init() {
   makeToggle(optLazy, 'lazyLoadStartup');
   makeToggle(optAggressive, 'aggressiveMode');
 
-  renderWhitelist(settings.whitelist);
-  renderUrlWhitelist(settings.whitelistUrls);
-
   // Configure shortcuts button
   document.getElementById('btn-configure-shortcuts')?.addEventListener('click', () => {
     chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
@@ -613,6 +886,14 @@ async function init() {
 
   // Keep Statistics live while Options page is open on the #stats tab
   chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === 'sync' && changes.theme) {
+      const nextTheme = SUPPORTED_THEMES.includes(changes.theme.newValue)
+        ? changes.theme.newValue
+        : 'auto';
+      applyTheme(nextTheme);
+      if (optTheme) optTheme.value = nextTheme;
+      return;
+    }
     if (area !== 'local') return;
     const statsSection = document.getElementById('stats');
     if (!statsSection || statsSection.classList.contains('hidden')) return;
@@ -621,6 +902,7 @@ async function init() {
       changes.autoSuspendedTotal ||
       changes.manualSuspendedTotal ||
       changes.dailyStats ||
+      changes.dailyHistory ||
       changes.peakSuspendedTabs
     ) {
       loadStats();

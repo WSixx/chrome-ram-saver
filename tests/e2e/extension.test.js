@@ -182,9 +182,9 @@ test.describe('Popup', () => {
     await select.selectOption('30');
   });
 
-  test('Suspend All button is visible', async () => {
-    const btn = popup.locator('#btn-suspend-all');
-    await expect(btn).toBeVisible();
+  test('Suspend All and This Window buttons are visible', async () => {
+    await expect(popup.locator('#btn-suspend-all')).toBeVisible();
+    await expect(popup.locator('#btn-suspend-window')).toBeVisible();
   });
 
   test('Suspend All button is enabled when toggle is ON', async () => {
@@ -326,6 +326,27 @@ test.describe('Options Page', () => {
     await expect(options.locator('#opt-suspend-minimize')).toBeVisible();
   });
 
+  test('theme selector switches data-theme immediately and persists', async () => {
+    const select = options.locator('#opt-theme');
+    await expect(select).toBeVisible();
+    await expect(select.locator('option')).toHaveCount(3);
+
+    await select.selectOption('dark');
+    await expect(options.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    await select.selectOption('light');
+    await expect(options.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    // Restore auto
+    await select.selectOption('auto');
+    await expect(options.locator('html')).not.toHaveAttribute('data-theme', /.+/);
+  });
+
+  test('backup export and import controls are visible', async () => {
+    await expect(options.locator('#btn-export-settings')).toBeVisible();
+    await expect(options.locator('#btn-import-settings')).toBeVisible();
+  });
+
   test('language selector has all 4 options', async () => {
     const select = options.locator('#opt-lang');
     await expect(select).toBeVisible();
@@ -424,6 +445,26 @@ test.describe('Options Page', () => {
     await options.locator('#whitelist-list .btn-remove[data-value="localhost"]').click();
   });
 
+  test('batch paste adds multiple domains and search filters whitelist', async () => {
+    await options.locator('.nav-item[data-section="whitelist"]').click();
+    const d1 = `batch-a-${Date.now()}.example.com`;
+    const d2 = `batch-b-${Date.now()}.example.com`;
+    await options.locator('#domain-input').fill(`${d1}, ${d2}`);
+    await options.locator('#btn-add-domain').click();
+
+    await expect(options.locator('#whitelist-list').locator(`text=${d1}`)).toBeVisible();
+    await expect(options.locator('#whitelist-list').locator(`text=${d2}`)).toBeVisible();
+
+    await options.locator('#whitelist-search-input').fill('batch-a-');
+    await expect(options.locator('#whitelist-list').locator(`text=${d1}`)).toBeVisible();
+    await expect(options.locator('#whitelist-list').locator(`text=${d2}`)).toHaveCount(0);
+
+    // Clear filter and cleanup
+    await options.locator('#whitelist-search-input').fill('');
+    await options.locator(`#whitelist-list .btn-remove[data-value="${d1}"]`).click();
+    await options.locator(`#whitelist-list .btn-remove[data-value="${d2}"]`).click();
+  });
+
   test('adding invalid URL shows error message', async () => {
     await options.locator('.nav-item[data-section="whitelist"]').click();
     await options.locator('#url-input').fill('not-a-url');
@@ -433,13 +474,15 @@ test.describe('Options Page', () => {
   });
 
   // -- Stats section --
-  test('stats section shows expanded metrics and live system RAM card', async () => {
+  test('stats section shows expanded metrics, 7-day history chart, and live system RAM card', async () => {
     await options.locator('.nav-item[data-section="stats"]').click();
     await expect(options.locator('#stats-sys-ram-card')).toBeVisible();
     await expect(options.locator('#stat-total-tabs')).toBeVisible();
     await expect(options.locator('#stat-total-mb')).toBeVisible();
     await expect(options.locator('#stat-today-tabs')).toBeVisible();
     await expect(options.locator('#stat-peak-tabs')).toBeVisible();
+    await expect(options.locator('#stats-history-card')).toBeVisible();
+    await expect(options.locator('#stats-history-chart .history-col')).toHaveCount(7);
   });
 
   test('reset stats button is present in stats section', async () => {
