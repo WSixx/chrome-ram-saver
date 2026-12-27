@@ -1,71 +1,71 @@
 {
   "schemaVersion": 1,
-  "version": "1.12.6",
-  "tag": "v1.12.6",
+  "version": "1.13.0",
+  "tag": "v1.13.0",
   "commit": "",
   "nodeVersion": "v26.13.1",
   "platform": "win32-x64",
   "rounds": 3,
-  "capturedAt": "2026-12-27T14:50:58.240Z",
+  "capturedAt": "2026-12-27T14:56:56.956Z",
   "metrics": {
     "shared": {
       "extractHost": {
         "name": "extractHostname (50k)",
         "iterations": 50000,
-        "elapsedMs": 7.25,
-        "opsPerSec": 6898074,
+        "elapsedMs": 9.58,
+        "opsPerSec": 5217028,
         "sink": 50000
       },
       "normalize": {
         "name": "normalizeUrl (50k)",
         "iterations": 50000,
-        "elapsedMs": 7.62,
-        "opsPerSec": 6565126,
+        "elapsedMs": 9.91,
+        "opsPerSec": 5043678,
         "sink": 50000
       },
       "domainMatch": {
         "name": "findMatchingDomain compiled (100k)",
         "iterations": 100000,
-        "elapsedMs": 30.19,
-        "opsPerSec": 3311938,
+        "elapsedMs": 37.19,
+        "opsPerSec": 2688960,
         "sink": 35000
       },
       "urlMatch": {
         "name": "findMatchingUrl compiled (100k)",
         "iterations": 100000,
-        "elapsedMs": 28.73,
-        "opsPerSec": 3481143,
+        "elapsedMs": 28.84,
+        "opsPerSec": 3467683,
         "sink": 0
       },
       "eligible": {
         "name": "isTabEligible compiled (100k)",
         "iterations": 100000,
-        "elapsedMs": 58.66,
-        "opsPerSec": 1704800,
+        "elapsedMs": 60.27,
+        "opsPerSec": 1659231,
         "sink": 18665
       },
       "alarmDelay": {
         "name": "computeNextCheckDelayMs (300 tabs x 1000)",
         "iterations": 1000,
-        "elapsedMs": 118.09,
-        "opsPerSec": 8468,
+        "elapsedMs": 157.71,
+        "opsPerSec": 6341,
         "sink": 1000
       }
     },
     "serviceWorker": {
       "startupLazyLoad100Tabs": {
-        "elapsedMs": 0.48,
+        "elapsedMs": 1.27,
         "discarded": 94,
         "executeScriptCalls": 0
       },
       "warmAlarm5Cycles250Tabs": {
-        "elapsedMs": 0.99,
+        "elapsedMs": 2.75,
         "sessionGetCalls": 1,
         "tabsQueryCalls": 7,
         "localGetCalls": 2
       },
       "burstTabCreation30Tabs": {
-        "elapsedMs": 124.1,
+        "elapsedMs": 129.95,
         "sessionGetCalls": 1,
         "sessionSetCalls": 1,
         "tabsQueryCalls": 2,
@@ -74,7 +74,7 @@
     },
     "i18n": {
       "iterations": 100,
-      "elapsedMs": 0.26,
+      "elapsedMs": 0.16,
       "fetchCalls": 0
     }
   }
