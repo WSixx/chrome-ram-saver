@@ -322,6 +322,13 @@ test.describe('Options Page', () => {
     await expect(options.locator('#opt-no-media')).toBeVisible();
   });
 
+  test('optional host permission card renders status and action button', async () => {
+    await expect(options.locator('#host-permission-card')).toBeVisible();
+    await expect(options.locator('#host-permission-status')).not.toBeEmpty();
+    await expect(options.locator('#btn-host-permission')).toBeVisible();
+    await expect(options.locator('#btn-host-permission')).not.toBeEmpty();
+  });
+
   test('suspendOnMinimize toggle is present', async () => {
     await expect(options.locator('#opt-suspend-minimize')).toBeVisible();
   });

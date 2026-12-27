@@ -6,6 +6,7 @@ const {
   DEFAULT_SETTINGS,
   RAM_PER_TAB_MB,
   MAX_WHITELIST_ITEMS,
+  OPTIONAL_HOST_ORIGINS,
   SUPPORTED_THEMES,
   isValidDomain,
   normalizeDomain,
@@ -54,6 +55,8 @@ const timerPresets           = document.getElementById('timer-presets');
 const optNoAudio             = document.getElementById('opt-no-audio');
 const optNoPinned            = document.getElementById('opt-no-pinned');
 const optNoForms             = document.getElementById('opt-no-forms');
+const hostPermissionStatus   = document.getElementById('host-permission-status');
+const btnHostPermission      = document.getElementById('btn-host-permission');
 const optNoGrouped           = document.getElementById('opt-no-grouped');
 const optNoOffline           = document.getElementById('opt-no-offline');
 const optNoMedia             = document.getElementById('opt-no-media');
@@ -470,13 +473,64 @@ async function addUrl() {
   showToast(I18n.t('toastBatchAdded', { count: toAdd.length }));
 }
 
+const HOST_PERMISSION_DEPENDENT_KEYS = new Set([
+  'noSuspendForms',
+  'noSuspendMedia',
+  'markSuspendedTitle'
+]);
+
+let _hasHostPermission = false;
+
+async function refreshHostPermissionUI() {
+  if (!hostPermissionStatus || !btnHostPermission) return;
+  try {
+    _hasHostPermission = chrome.permissions?.contains
+      ? Boolean(await chrome.permissions.contains({ origins: [...OPTIONAL_HOST_ORIGINS] }))
+      : false;
+  } catch {
+    _hasHostPermission = false;
+  }
+
+  hostPermissionStatus.classList.toggle('granted', _hasHostPermission);
+  hostPermissionStatus.textContent = I18n.t(
+    _hasHostPermission ? 'hostPermGranted' : 'hostPermNotGranted'
+  );
+  btnHostPermission.textContent = I18n.t(
+    _hasHostPermission ? 'revokeHostPermBtn' : 'grantHostPermBtn'
+  );
+}
+
+btnHostPermission?.addEventListener('click', async () => {
+  if (!chrome.permissions) return;
+  btnHostPermission.disabled = true;
+  try {
+    if (_hasHostPermission) {
+      const removed = await chrome.permissions.remove({ origins: [...OPTIONAL_HOST_ORIGINS] });
+      await refreshHostPermissionUI();
+      if (removed) showToast(I18n.t('toastHostPermRevoked'));
+    } else {
+      const granted = await chrome.permissions.request({ origins: [...OPTIONAL_HOST_ORIGINS] });
+      await refreshHostPermissionUI();
+      showToast(I18n.t(granted ? 'toastHostPermGranted' : 'toastHostPermDenied'));
+    }
+  } catch {
+    showToast(I18n.t('toastHostPermDenied'));
+  } finally {
+    btnHostPermission.disabled = false;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Simple toggle factory
 // ---------------------------------------------------------------------------
 function makeToggle(el, key) {
   el.addEventListener('change', async () => {
     await chrome.storage.sync.set({ [key]: el.checked });
-    showToast(I18n.t('toastSaved'));
+    if (el.checked && HOST_PERMISSION_DEPENDENT_KEYS.has(key) && !_hasHostPermission) {
+      showToast(I18n.t('toastHostPermNeeded'), 3200);
+    } else {
+      showToast(I18n.t('toastSaved'));
+    }
   });
 }
 
@@ -864,6 +918,14 @@ async function init() {
   handleHash();
 
   applySettingsToForm(settings);
+  await refreshHostPermissionUI();
+
+  chrome.permissions?.onAdded?.addListener(() => {
+    refreshHostPermissionUI().catch(() => {});
+  });
+  chrome.permissions?.onRemoved?.addListener(() => {
+    refreshHostPermissionUI().catch(() => {});
+  });
 
   // Wire up toggles
   makeToggle(optEnable, 'enabled');

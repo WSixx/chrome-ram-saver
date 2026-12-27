@@ -198,5 +198,15 @@
   "toastManyDuplicatesClosed": { "message": "✓ {count} duplicate tabs closed" },
   "untitledGroup": { "message": "Group" },
   "suspendGroupTitle": { "message": "Suspend tabs in this group" },
-  "wakeGroupTitle": { "message": "Wake tabs in this group" }
+  "wakeGroupTitle": { "message": "Wake tabs in this group" },
+  "optionalHostPermTitle": { "message": "Enhanced Site Access (Optional)" },
+  "optionalHostPermDesc": { "message": "Core tab suspension works without site access. Grant optional site permission to enable unsaved form protection, PiP/active call detection, and the 💤 title & favicon indicator." },
+  "hostPermGranted": { "message": "Granted" },
+  "hostPermNotGranted": { "message": "Not granted" },
+  "grantHostPermBtn": { "message": "Grant site access" },
+  "revokeHostPermBtn": { "message": "Revoke site access" },
+  "toastHostPermGranted": { "message": "✓ Optional site access granted" },
+  "toastHostPermDenied": { "message": "Site access was not granted" },
+  "toastHostPermRevoked": { "message": "✓ Optional site access revoked" },
+  "toastHostPermNeeded": { "message": "Saved — grant optional site access above to activate this feature" }
 }

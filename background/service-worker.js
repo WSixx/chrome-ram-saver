@@ -15,6 +15,7 @@ const {
   MEMORY_RECHECK_DELAY_MS,
   MAX_SNOOZE_MINUTES,
   MAX_WHITELIST_ITEMS,
+  OPTIONAL_HOST_ORIGINS,
   DEFAULT_SETTINGS,
   extractHostname,
   normalizeDomain,
@@ -64,6 +65,10 @@ let settingsVersion = 0;
 let cachedPausedUntil = null;
 let pauseLoadPromise = null;
 let cachedPeakSuspendedTabs = null;
+
+// In-memory cache of optional <all_urls> host permission (zero IPC while SW is warm)
+let cachedHostPermission = null;
+let hostPermissionLoadPromise = null;
 
 // In-memory mirror of chrome.storage.session (hydrated once per SW lifetime)
 let sessionHydrated = false;
@@ -153,6 +158,46 @@ async function getPausedUntil() {
 
 function isNavigatorOffline() {
   return typeof self !== 'undefined' && Boolean(self.navigator) && self.navigator.onLine === false;
+}
+
+async function hasHostPermission() {
+  if (cachedHostPermission !== null) return cachedHostPermission;
+  if (!chrome.permissions?.contains) {
+    cachedHostPermission = true;
+    return true;
+  }
+  if (!hostPermissionLoadPromise) {
+    hostPermissionLoadPromise = chrome.permissions
+      .contains({ origins: [...OPTIONAL_HOST_ORIGINS] })
+      .then((granted) => {
+        cachedHostPermission = Boolean(granted);
+        hostPermissionLoadPromise = null;
+        return cachedHostPermission;
+      })
+      .catch(() => {
+        hostPermissionLoadPromise = null;
+        return false;
+      });
+  }
+  return hostPermissionLoadPromise;
+}
+
+function refreshHostPermissionCache() {
+  cachedHostPermission = null;
+  hostPermissionLoadPromise = null;
+  hasHostPermission().catch(() => {});
+}
+
+if (chrome.permissions?.onAdded) {
+  chrome.permissions.onAdded.addListener(() => {
+    refreshHostPermissionCache();
+  });
+}
+
+if (chrome.permissions?.onRemoved) {
+  chrome.permissions.onRemoved.addListener(() => {
+    refreshHostPermissionCache();
+  });
 }
 
 async function getSystemMemoryInfo() {
@@ -400,7 +445,8 @@ async function prepareAndDiscardTab(
   let faviconAcknowledged = null;
 
   try {
-    if (!needsInjection) {
+    const canInject = needsInjection ? await hasHostPermission() : false;
+    if (!needsInjection || !canInject) {
       try {
         await chrome.tabs.discard(tabId);
         dirtyFormCache.delete(tabId);

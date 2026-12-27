@@ -20,6 +20,7 @@
   const MAX_SNOOZE_MINUTES = 1440;
   const MAX_DATA_FAVICON_LENGTH = 16384;
   const STATS_HISTORY_DAYS = 7;
+  const OPTIONAL_HOST_ORIGINS = Object.freeze(['<all_urls>']);
   const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'en', 'pt_BR', 'es']);
   const SUPPORTED_THEMES = Object.freeze(['auto', 'light', 'dark']);
   const TIMER_PRESETS_MINUTES = Object.freeze([2, 5, 10, 15, 30, 60, 120, 240, 480, 720]);
@@ -1648,6 +1649,7 @@
     MAX_SNOOZE_MINUTES,
     MAX_DATA_FAVICON_LENGTH,
     STATS_HISTORY_DAYS,
+    OPTIONAL_HOST_ORIGINS,
     SUPPORTED_LANGUAGES,
     SUPPORTED_THEMES,
     TIMER_PRESETS_MINUTES,

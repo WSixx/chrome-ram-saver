@@ -54,6 +54,12 @@ describe('Manifest V3 security posture', () => {
       expect(entry.use_dynamic_url).toBe(true);
     }
   });
+
+  test('follows least-privilege host permissions (no mandatory <all_urls> on install)', () => {
+    const mandatoryHosts = manifest.host_permissions || [];
+    expect(mandatoryHosts).not.toContain('<all_urls>');
+    expect(manifest.optional_host_permissions).toContain('<all_urls>');
+  });
 });
 
 describe('Static DOM & code injection regression checks', () => {

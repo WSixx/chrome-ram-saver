@@ -968,3 +968,41 @@ a:focus-visible {
   color: var(--teal);
   font-weight: 700;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Optional Host Permission Card                                               */
+/* -------------------------------------------------------------------------- */
+.permission-card {
+  border-left: 3px solid var(--teal);
+}
+
+.permission-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.permission-status {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.permission-status.granted {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--green);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.permission-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
