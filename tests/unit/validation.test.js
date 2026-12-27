@@ -3,7 +3,15 @@
 // Unit tests for user input validation in utils/shared.js
 // =============================================================================
 
-const { isValidDomain, normalizeDomain, isValidUrl, normalizeUrl } = require('../../utils/shared');
+const {
+  SYNC_ITEM_QUOTA_BYTES,
+  isValidDomain,
+  normalizeDomain,
+  isValidUrl,
+  normalizeUrl,
+  estimateSyncItemBytes,
+  fitsSyncQuota,
+} = require('../../utils/shared');
 
 // ---------------------------------------------------------------------------
 // isValidDomain
@@ -19,6 +27,12 @@ describe('isValidDomain()', () => {
     ['app.s3.amazonaws.com', true],
     ['a.b.com', true],
     ['api-2.v1.example.io', true],
+    ['localhost', true],
+    ['sub.localhost', true],
+    ['http://localhost:3000', true],
+    ['127.0.0.1', true],
+    ['192.168.1.50:8080', true],
+    ['https://github.com:443/user/repo', true],
   ])('valid domain "%s" → true', (domain, expected) => {
     expect(isValidDomain(domain)).toBe(expected);
   });
@@ -28,11 +42,16 @@ describe('isValidDomain()', () => {
     ['just-text', false],
     ['', false],
     ['ftp://github.com', false],  // unsupported protocol
+    ['ftp://localhost', false],   // unsupported protocol
     ['.github.com', false],       // leading dot
     ['github..com', false],       // double dot
     ['github.c', false],          // TLD too short
     ['-github.com', false],       // leading hyphen
     ['github-.com', false],       // trailing hyphen
+    ['999.1.1.1', false],         // invalid IPv4 octet
+    ['192.168.01.1', false],      // leading zero in IPv4 octet
+    ['example.com:0', false],     // port out of range
+    ['example.com:99999', false], // port out of range
   ])('invalid domain "%s" → false', (domain, expected) => {
     expect(isValidDomain(domain)).toBe(expected);
   });
@@ -110,5 +129,28 @@ describe('normalizeUrl() — unified normalizer', () => {
   test('strips query params and hash', () => {
     expect(normalizeUrl('https://app.example.com/page?debug=true#top'))
       .toBe('https://app.example.com/page');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sync storage per-item quota helpers
+// ---------------------------------------------------------------------------
+describe('estimateSyncItemBytes() & fitsSyncQuota()', () => {
+  test('estimates UTF-8 byte length accurately for ASCII and multi-byte values', () => {
+    expect(estimateSyncItemBytes('whitelist', ['github.com'])).toBe(
+      Buffer.byteLength('whitelist', 'utf8') + Buffer.byteLength(JSON.stringify(['github.com']), 'utf8')
+    );
+    expect(estimateSyncItemBytes('whitelist', ['ação.com'])).toBeGreaterThan(
+      'whitelist'.length + JSON.stringify(['ação.com']).length
+    );
+  });
+
+  test('detects when whitelist payload exceeds 8KB chrome.storage.sync quota', () => {
+    const small = ['https://example.com/app'];
+    expect(fitsSyncQuota('whitelistUrls', small)).toBe(true);
+
+    const huge = Array.from({ length: 120 }, (_, i) => `https://app-${i}.example.com/${'a'.repeat(80)}`);
+    expect(estimateSyncItemBytes('whitelistUrls', huge)).toBeGreaterThan(SYNC_ITEM_QUOTA_BYTES);
+    expect(fitsSyncQuota('whitelistUrls', huge)).toBe(false);
   });
 });

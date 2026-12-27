@@ -100,7 +100,7 @@
 
     apply() {
       const elements = document.querySelectorAll(
-        '[data-i18n], [data-i18n-placeholder], [data-i18n-title]'
+        '[data-i18n], [data-i18n-placeholder], [data-i18n-title], [data-i18n-aria-label]'
       );
       for (let i = 0; i < elements.length; i++) {
         const el = elements[i];
@@ -118,6 +118,11 @@
         if (titleKey) {
           const v = this.t(titleKey);
           if (v) el.title = v;
+        }
+        const ariaKey = el.getAttribute('data-i18n-aria-label');
+        if (ariaKey) {
+          const v = this.t(ariaKey);
+          if (v) el.setAttribute('aria-label', v);
         }
       }
     }

@@ -452,4 +452,112 @@ describe('background/service-worker.js', () => {
     expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
     expect(sw.sessionArea.get.mock.calls.length).toBe(getsBefore);
   });
+
+  test('skips tabs with autoDiscardable=false or status=loading during automatic alarm', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { thresholdMinutes: 30 },
+      session: { tab_2: oldTime, tab_3: oldTime, tab_4: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, autoDiscardable: false, url: 'https://devtools.example.com' },
+        { id: 3, windowId: 1, active: false, discarded: false, status: 'loading', url: 'https://slow.example.com' },
+        { id: 4, windowId: 1, active: false, discarded: false, status: 'complete', url: 'https://idle.example.com' },
+      ],
+    });
+
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(2);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(3);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(4);
+  });
+
+  test('injected form detector avoids SPA false-positives without userActivation and detects selects & modern contenteditable when interacted', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { noSuspendForms: true, noSuspendMedia: false, markSuspendedTitle: false, thresholdMinutes: 30 },
+      session: { tab_2: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://spa.example.com' },
+      ],
+    });
+
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.scripting.executeScript).toHaveBeenCalledTimes(1);
+    const { func } = sw.chrome.scripting.executeScript.mock.calls[0][0];
+
+    function runInPageContext({ hasBeenActive, forms = [], inputs = [], editables = [] }) {
+      const pageCtx = {
+        navigator: { userActivation: { hasBeenActive } },
+        document: {
+          title: 'Page',
+          head: null,
+          forms,
+          pictureInPictureElement: null,
+          querySelectorAll: (selector) => {
+            if (selector.includes('contenteditable')) return editables;
+            if (selector.includes('input:')) return inputs;
+            return [];
+          },
+        },
+      };
+      vm.createContext(pageCtx);
+      const compiled = vm.runInContext(`(${func.toString()})`, pageCtx);
+      return compiled(true, false, false, true, '', '');
+    }
+
+    // Without userActivation, pre-populated SPA input & contenteditable should NOT abort suspension
+    const unactivatedRes = runInPageContext({
+      hasBeenActive: false,
+      inputs: [{ tagName: 'INPUT', type: 'text', value: 'prefilled', defaultValue: '', form: null }],
+      editables: [{
+        textContent: 'Preloaded doc text',
+        innerText: 'Preloaded doc text',
+        getAttribute: () => null,
+        closest: () => null,
+      }],
+    });
+    expect(unactivatedRes).toEqual({ aborted: false, reason: null, faviconChanged: false });
+
+    // With userActivation, modified <select> aborts suspension
+    const dirtySelectRes = runInPageContext({
+      hasBeenActive: true,
+      forms: [{
+        elements: [{
+          tagName: 'SELECT',
+          disabled: false,
+          readOnly: false,
+          options: [
+            { selected: false, defaultSelected: true },
+            { selected: true, defaultSelected: false },
+          ],
+        }],
+      }],
+    });
+    expect(dirtySelectRes).toEqual({ aborted: true, reason: 'form', faviconChanged: false });
+
+    // With userActivation, aria-readonly contenteditable is ignored while writable contenteditable aborts
+    const readonlyRes = runInPageContext({
+      hasBeenActive: true,
+      editables: [{
+        textContent: 'Readonly block',
+        innerText: 'Readonly block',
+        getAttribute: (name) => (name === 'aria-readonly' ? 'true' : null),
+        closest: () => null,
+      }],
+    });
+    expect(readonlyRes).toEqual({ aborted: false, reason: null, faviconChanged: false });
+
+    const editableRes = runInPageContext({
+      hasBeenActive: true,
+      editables: [{
+        textContent: 'Draft reply',
+        innerText: 'Draft reply',
+        getAttribute: () => null,
+        closest: () => null,
+      }],
+    });
+    expect(editableRes).toEqual({ aborted: true, reason: 'form', faviconChanged: false });
+  });
 });

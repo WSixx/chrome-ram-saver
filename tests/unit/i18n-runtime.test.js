@@ -85,15 +85,20 @@ describe('utils/i18n.js runtime', () => {
     expect(env.I18n.t('unknownKey')).toBe('unknownKey');
   });
 
-  test('apply() populates textContent, placeholder, and title attributes', async () => {
+  test('apply() populates textContent, placeholder, title, and aria-label attributes', async () => {
+    const setAttrs = {};
     const el = {
       attrs: {
         'data-i18n': 'greeting',
         'data-i18n-placeholder': 'placeholderKey',
         'data-i18n-title': 'titleKey',
+        'data-i18n-aria-label': 'titleKey',
       },
       getAttribute(name) {
         return this.attrs[name] || null;
+      },
+      setAttribute(name, value) {
+        setAttrs[name] = value;
       },
       textContent: '',
       placeholder: '',
@@ -107,6 +112,7 @@ describe('utils/i18n.js runtime', () => {
     expect(el.textContent).toBe('Hello {name}!');
     expect(el.placeholder).toBe('Search…');
     expect(el.title).toBe('Tooltip');
+    expect(setAttrs['aria-label']).toBe('Tooltip');
   });
 
   test('uses native chrome.i18n fast-path with zero fetch() when UI locale matches', async () => {

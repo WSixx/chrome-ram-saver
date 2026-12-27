@@ -169,6 +169,30 @@ describe('isTabEligible() — tab state exclusions', () => {
     const result = isTabEligible(tab, s, inactiveAgo, NOW);
     expect(result.eligible).toBe(true);
   });
+
+  test('tab with autoDiscardable=false is not eligible even when forceAll=true', () => {
+    const tab = makeTab({ autoDiscardable: false });
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW)).toEqual({
+      eligible: false,
+      reason: 'not_discardable',
+    });
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW, true)).toEqual({
+      eligible: false,
+      reason: 'not_discardable',
+    });
+  });
+
+  test('loading tab is skipped during auto-suspension but allowed when forceAll=true (e.g. startup lazy-load)', () => {
+    const tab = makeTab({ status: 'loading' });
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW, false)).toEqual({
+      eligible: false,
+      reason: 'loading',
+    });
+    expect(isTabEligible(tab, settings, inactiveAgo, NOW, true)).toEqual({
+      eligible: true,
+      reason: 'ok',
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -497,6 +521,22 @@ describe('computeNextCheckDelayMs()', () => {
     );
     expect(delay).toBe(MINS(5));
   });
+
+  test('ignores loading and autoDiscardable=false tabs when computing next check delay', () => {
+    const settings = makeSettings({ thresholdMinutes: 30 });
+    const tabs = [
+      makeTab({ id: 1, status: 'loading' }),
+      makeTab({ id: 2, autoDiscardable: false }),
+    ];
+    const delay = computeNextCheckDelayMs(
+      tabs,
+      settings,
+      { tab_1: NOW - MINS(45), tab_2: NOW - MINS(45) },
+      {},
+      NOW
+    );
+    expect(delay).toBe(MINS(30));
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -588,6 +628,7 @@ describe('getTabImmunityReason(), getTabRemainingMs() & getLocalDateKey()', () =
     expect(getTabImmunityReason(makeTab(), s, true, compiled)).toBe('exempt');
     expect(getTabImmunityReason(makeTab({ pinned: true }), s, false, compiled)).toBe('pinned');
     expect(getTabImmunityReason(makeTab({ audible: true }), s, false, compiled)).toBe('audible');
+    expect(getTabImmunityReason(makeTab({ autoDiscardable: false }), s, false, compiled)).toBe('protected');
     expect(getTabImmunityReason(makeTab({ groupId: 7 }), s, false, compiled)).toBe('grouped');
     expect(getTabImmunityReason(makeTab({ url: 'chrome://settings' }), s, false, compiled)).toBe('system');
     expect(getTabImmunityReason(makeTab({ url: 'https://docs.github.com' }), s, false, compiled)).toBe('domain');

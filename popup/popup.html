@@ -16,7 +16,7 @@
         <span class="header-title">RAM Saver</span>
       </div>
       <label class="toggle" id="toggle-label">
-        <input type="checkbox" id="global-toggle" />
+        <input type="checkbox" id="global-toggle" data-i18n-aria-label="enableAutoSuspend" />
         <span class="toggle-track">
           <span class="toggle-thumb"></span>
         </span>
@@ -34,7 +34,7 @@
           id="snooze-select"
           class="snooze-select"
           data-i18n-title="snoozeTitle"
-          aria-label="Pause auto-suspend"
+          data-i18n-aria-label="snoozeTitle"
         >
           <option value="" data-i18n="snoozePlaceholder">⏸ Pause…</option>
           <option value="30" data-i18n="snooze30">30 min</option>
@@ -181,10 +181,10 @@
         </div>
 
         <div class="tab-filter-pills" id="tab-filter-pills" role="group">
-          <button type="button" class="filter-pill active" data-filter="all" data-i18n="filterAll">All</button>
-          <button type="button" class="filter-pill" data-filter="loaded" data-i18n="filterLoaded">Active</button>
-          <button type="button" class="filter-pill" data-filter="suspended" data-i18n="filterSuspended">Suspended</button>
-          <button type="button" class="filter-pill" data-filter="immune" data-i18n="filterImmune">Immune</button>
+          <button type="button" class="filter-pill active" data-filter="all" aria-pressed="true" data-i18n="filterAll">All</button>
+          <button type="button" class="filter-pill" data-filter="loaded" aria-pressed="false" data-i18n="filterLoaded">Active</button>
+          <button type="button" class="filter-pill" data-filter="suspended" aria-pressed="false" data-i18n="filterSuspended">Suspended</button>
+          <button type="button" class="filter-pill" data-filter="immune" aria-pressed="false" data-i18n="filterImmune">Immune</button>
         </div>
 
         <div class="tabs-list" id="tabs-list"></div>
@@ -215,7 +215,7 @@
   </template>
 
   <!-- Toast -->
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="../utils/shared.js"></script>
   <script src="../utils/i18n.js"></script>

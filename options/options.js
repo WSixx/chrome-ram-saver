@@ -10,6 +10,7 @@ const {
   normalizeDomain,
   isValidUrl,
   normalizeUrl,
+  fitsSyncQuota,
   sanitizeSettings,
   calculateMemoryUsage,
   getLocalDateKey
@@ -283,17 +284,21 @@ async function addDomain() {
   const domain = normalizeDomain(raw);
   const { whitelist = [] } = await chrome.storage.sync.get('whitelist');
   if (whitelist.length >= MAX_WHITELIST_ITEMS) {
-    domainError.textContent = I18n.t('invalidDomain');
+    domainError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
   if (whitelist.some((d) => d.toLowerCase() === domain)) {
     domainError.textContent = I18n.t('domainExists'); return;
   }
   const updated = [...whitelist, domain];
+  if (!fitsSyncQuota('whitelist', updated)) {
+    domainError.textContent = I18n.t('whitelistQuotaExceeded');
+    return;
+  }
   try {
     await chrome.storage.sync.set({ whitelist: updated });
   } catch {
-    domainError.textContent = I18n.t('invalidDomain');
+    domainError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
   domainInput.value = '';
@@ -315,17 +320,21 @@ async function addUrl() {
   const normalized = normalizeUrl(raw);
   const { whitelistUrls = [] } = await chrome.storage.sync.get('whitelistUrls');
   if (whitelistUrls.length >= MAX_WHITELIST_ITEMS) {
-    urlError.textContent = I18n.t('invalidUrl');
+    urlError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
   if (whitelistUrls.some((u) => normalizeUrl(u) === normalized)) {
     urlError.textContent = I18n.t('urlExists'); return;
   }
   const updated = [...whitelistUrls, normalized];
+  if (!fitsSyncQuota('whitelistUrls', updated)) {
+    urlError.textContent = I18n.t('whitelistQuotaExceeded');
+    return;
+  }
   try {
     await chrome.storage.sync.set({ whitelistUrls: updated });
   } catch {
-    urlError.textContent = I18n.t('invalidUrl');
+    urlError.textContent = I18n.t('whitelistQuotaExceeded');
     return;
   }
   urlInput.value = '';
@@ -600,6 +609,22 @@ async function init() {
   // Configure shortcuts button
   document.getElementById('btn-configure-shortcuts')?.addEventListener('click', () => {
     chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+  });
+
+  // Keep Statistics live while Options page is open on the #stats tab
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area !== 'local') return;
+    const statsSection = document.getElementById('stats');
+    if (!statsSection || statsSection.classList.contains('hidden')) return;
+    if (
+      changes.totalSuspended ||
+      changes.autoSuspendedTotal ||
+      changes.manualSuspendedTotal ||
+      changes.dailyStats ||
+      changes.peakSuspendedTabs
+    ) {
+      loadStats();
+    }
   });
 }
 

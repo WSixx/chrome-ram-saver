@@ -15,7 +15,7 @@ const ROOT_DIR = path.resolve(__dirname, '../..');
 
 function extractHtmlI18nKeys(relativePath) {
   const html = fs.readFileSync(path.join(ROOT_DIR, relativePath), 'utf8');
-  const matches = [...html.matchAll(/data-i18n(?:-(?:placeholder|title))?="([^"]+)"/g)];
+  const matches = [...html.matchAll(/data-i18n(?:-(?:placeholder|title|aria-label))?="([^"]+)"/g)];
   return matches.map((m) => m[1]);
 }
 

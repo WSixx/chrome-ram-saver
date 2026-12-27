@@ -16,6 +16,7 @@
   const MAX_URL_LENGTH = 2048;
   const MAX_DOMAIN_LENGTH = 253;
   const MAX_WHITELIST_ITEMS = 500;
+  const SYNC_ITEM_QUOTA_BYTES = 8192;
   const MAX_SNOOZE_MINUTES = 1440;
   const MAX_DATA_FAVICON_LENGTH = 16384;
   const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'en', 'pt_BR', 'es']);
@@ -67,6 +68,8 @@
   const RES_MEMORY_BELOW_THRESHOLD = Object.freeze({ eligible: false, reason: 'memory_below_threshold' });
   const RES_PINNED = Object.freeze({ eligible: false, reason: 'pinned' });
   const RES_AUDIBLE = Object.freeze({ eligible: false, reason: 'audible' });
+  const RES_NOT_DISCARDABLE = Object.freeze({ eligible: false, reason: 'not_discardable' });
+  const RES_LOADING = Object.freeze({ eligible: false, reason: 'loading' });
   const RES_UNSAVED_FORM = Object.freeze({ eligible: false, reason: 'unsaved_form' });
   const RES_ACTIVE_MEDIA = Object.freeze({ eligible: false, reason: 'active_media' });
   const RES_GROUPED = Object.freeze({ eligible: false, reason: 'grouped' });
@@ -302,19 +305,99 @@
     }
   }
 
+  const _textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
   /**
-   * Returns true if the string is a valid domain (no unsupported protocol, valid labels & TLD).
+   * Computes exact UTF-8 byte length of a string.
+   * @param {string} str
+   * @returns {number}
+   */
+  function utf8ByteLength(str) {
+    if (typeof str !== 'string' || !str) return 0;
+    if (_textEncoder) return _textEncoder.encode(str).length;
+    let bytes = 0;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
+
+  /**
+   * Estimates chrome.storage.sync per-item byte usage (key + JSON value in UTF-8).
+   * @param {string} key
+   * @param {*} value
+   * @returns {number}
+   */
+  function estimateSyncItemBytes(key, value) {
+    if (typeof key !== 'string') return Infinity;
+    try {
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) return Infinity;
+      return utf8ByteLength(key) + utf8ByteLength(serialized);
+    } catch {
+      return Infinity;
+    }
+  }
+
+  /**
+   * Returns true if storing `value` under `key` fits within chrome.storage.sync QUOTA_BYTES_PER_ITEM.
+   * @param {string} key
+   * @param {*} value
+   * @param {number} [quotaBytes=SYNC_ITEM_QUOTA_BYTES]
+   * @returns {boolean}
+   */
+  function fitsSyncQuota(key, value, quotaBytes = SYNC_ITEM_QUOTA_BYTES) {
+    return estimateSyncItemBytes(key, value) <= quotaBytes;
+  }
+
+  /**
+   * Returns true if `host` is a canonical dotted-decimal IPv4 address (0-255 per octet).
+   * @param {string} host
+   * @returns {boolean}
+   */
+  function isValidIpv4(host) {
+    const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!match) return false;
+    for (let i = 1; i <= 4; i++) {
+      const part = match[i];
+      if (part.length > 1 && part.charCodeAt(0) === 48) return false;
+      if (Number(part) > 255) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the string is a valid domain, localhost, or IPv4 host
+   * (with optional http/https prefix, www., path, and valid port 1-65535).
    * @param {string} d
    * @returns {boolean}
    */
   function isValidDomain(d) {
     if (typeof d !== 'string') return false;
-    const clean = d
+    let clean = d
       .trim()
       .toLowerCase()
       .replace(/^(https?:\/\/)?(www\.)?/, '')
       .split('/')[0];
-    if (!clean || clean.length > 253) return false;
+    if (!clean) return false;
+
+    const portMatch = /:(\d+)$/.exec(clean);
+    if (portMatch) {
+      const port = Number(portMatch[1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+      clean = clean.slice(0, portMatch.index);
+    }
+
+    if (!clean || clean.length > MAX_DOMAIN_LENGTH) return false;
+    if (clean === 'localhost' || isValidIpv4(clean)) return true;
     return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(clean);
   }
 
@@ -1026,13 +1109,14 @@
    * @param {object} settings
    * @param {boolean} [isExempt=false]
    * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
-   * @returns {'exempt'|'pinned'|'audible'|'grouped'|'system'|'domain'|'url'|null}
+   * @returns {'exempt'|'pinned'|'audible'|'protected'|'grouped'|'system'|'domain'|'url'|null}
    */
   function getTabImmunityReason(tab, settings, isExempt = false, compiledWhitelist = null) {
     if (!tab) return 'system';
     if (isExempt) return 'exempt';
     if (settings?.noSuspendPinned && tab.pinned) return 'pinned';
     if (settings?.noSuspendAudio && tab.audible) return 'audible';
+    if (tab.autoDiscardable === false) return 'protected';
     if (settings?.noSuspendGrouped && isTabInGroup(tab)) return 'grouped';
     if (!tab.url || tab.url === 'about:blank' || isSystemUrl(tab.url)) return 'system';
     if (compiledWhitelist) {
@@ -1122,6 +1206,7 @@
     }
     if (settings.noSuspendPinned && tab.pinned) return RES_PINNED;
     if (settings.noSuspendAudio && tab.audible) return RES_AUDIBLE;
+    if (tab.autoDiscardable === false) return RES_NOT_DISCARDABLE;
     if (settings.noSuspendForms && hasUnsavedForm) return RES_UNSAVED_FORM;
     if (settings.noSuspendMedia && context?.hasActiveMedia) {
       return RES_ACTIVE_MEDIA;
@@ -1146,6 +1231,9 @@
     }
 
     if (!forceAll) {
+      if (tab.status === 'loading') {
+        return RES_LOADING;
+      }
       const thresholdMs = getEffectiveThresholdMs(settings);
       if (nowMs - lastActiveMs < thresholdMs) {
         return RES_NOT_YET_INACTIVE;
@@ -1200,7 +1288,7 @@
     if (Array.isArray(tabs)) {
       for (let i = 0; i < tabs.length; i++) {
         const tab = tabs[i];
-        if (!tab || tab.active || tab.discarded) continue;
+        if (!tab || tab.active || tab.discarded || tab.status === 'loading') continue;
 
         const isExempt = isExemptSet
           ? exemptData.has(tab.id)
@@ -1248,6 +1336,7 @@
     MAX_URL_LENGTH,
     MAX_DOMAIN_LENGTH,
     MAX_WHITELIST_ITEMS,
+    SYNC_ITEM_QUOTA_BYTES,
     MAX_SNOOZE_MINUTES,
     MAX_DATA_FAVICON_LENGTH,
     SUPPORTED_LANGUAGES,
@@ -1258,6 +1347,8 @@
     normalizeUrl,
     normalizeDomain,
     extractHostname,
+    estimateSyncItemBytes,
+    fitsSyncQuota,
     isValidDomain,
     isValidUrl,
     isPrivateOrLocalHost,
