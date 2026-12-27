@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.14.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.3...v1.14.0) (2026-12-27)
+
+
+### Features
+
+* migrate &lt;all_urls&gt; to optional_host_permissions ([7b3bbed](https://github.com/WSixx/chrome-ram-saver/commit/7b3bbede1868c02bd103f1a623a5973f00bde931))
+* migrate &lt;all_urls&gt; to optional_host_permissions ([3af12aa](https://github.com/WSixx/chrome-ram-saver/commit/3af12aa8d32323776fc7c84a7b0560e879e944ed))
+
 ## [1.13.3](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.2...v1.13.3) (2026-12-27)
 
 
