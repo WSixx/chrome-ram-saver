@@ -208,5 +208,11 @@
   "toastHostPermGranted": { "message": "✓ Optional site access granted" },
   "toastHostPermDenied": { "message": "Site access was not granted" },
   "toastHostPermRevoked": { "message": "✓ Optional site access revoked" },
-  "toastHostPermNeeded": { "message": "Saved — grant optional site access above to activate this feature" }
+  "toastHostPermNeeded": { "message": "Saved — grant optional site access above to activate this feature" },
+  "openSidePanelTitle": { "message": "Open in Side Panel" },
+  "uiModeLabel": { "message": "Interface mode" },
+  "uiModeDesc": { "message": "Choose whether clicking the toolbar icon opens a compact popup or Chrome's persistent Side Panel." },
+  "uiModePopup": { "message": "Popup (compact)" },
+  "uiModeSidePanel": { "message": "Side Panel (persistent)" },
+  "menuOpenSidePanel": { "message": "Open Side Panel" }
 }

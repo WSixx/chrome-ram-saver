@@ -209,6 +209,25 @@ async function getSystemMemoryInfo() {
   }
 }
 
+async function syncSidePanelBehavior(settings) {
+  if (!chrome.sidePanel) return;
+  try {
+    const resolved = settings || (await getSettings());
+    const openOnClick = resolved?.uiMode === 'sidepanel';
+    if (chrome.sidePanel.setPanelBehavior) {
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: openOnClick });
+    }
+    if (chrome.sidePanel.setOptions) {
+      await chrome.sidePanel.setOptions({
+        path: 'popup/popup.html?mode=sidepanel',
+        enabled: true
+      });
+    }
+  } catch {
+    // Ignore environments without sidePanel support
+  }
+}
+
 // ---------------------------------------------------------------------------
 // In-memory session cache & micro-batched session persistence
 // ---------------------------------------------------------------------------
@@ -952,7 +971,8 @@ chrome.runtime.onInstalled.addListener(async () => {
   sessionHydrated = true;
   await chrome.storage.session.set(activityMap);
 
-  await Promise.all([setupAlarm(), setupContextMenus(), updateBadge()]);
+  const settings = await getSettings();
+  await Promise.all([setupAlarm(), setupContextMenus(), updateBadge(), syncSidePanelBehavior(settings)]);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
@@ -962,6 +982,7 @@ chrome.runtime.onStartup.addListener(async () => {
     pruneOrphanedSessionKeys()
   ]);
   hasPrunedSessionThisLifetime = true;
+  syncSidePanelBehavior(settings).catch(() => {});
 
   if (!settings.enabled || !settings.lazyLoadStartup) {
     await Promise.all([setupAlarm(), updateBadge()]);
@@ -1293,6 +1314,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.showBadge) updateBadge();
   if (changes.userLanguage) setupContextMenus();
+  if (changes.uiMode) syncSidePanelBehavior(cachedSettings).catch(() => {});
 });
 
 // ---------------------------------------------------------------------------
@@ -1866,6 +1888,13 @@ async function setupContextMenus() {
       title: msg('menuWhitelistDomain', 'Never suspend this site'),
       contexts: ['page', 'action']
     });
+
+    chrome.contextMenus.create({
+      parentId: 'ram-saver-root',
+      id: 'open-side-panel',
+      title: msg('menuOpenSidePanel', 'Open Side Panel'),
+      contexts: ['page', 'action']
+    });
   });
 }
 
@@ -1881,6 +1910,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await wakeSuspendedTabsInWindow(targetTab.windowId);
   } else if (info.menuItemId === 'whitelist-domain') {
     await whitelistCurrentDomain(targetTab);
+  } else if (info.menuItemId === 'open-side-panel') {
+    if (chrome.sidePanel?.open && targetTab.windowId !== undefined) {
+      try {
+        await chrome.sidePanel.open({ windowId: targetTab.windowId });
+      } catch {
+        // Ignore transient sidePanel open errors
+      }
+    }
   }
 });
 

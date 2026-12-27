@@ -169,6 +169,11 @@ function loadServiceWorker({
       create: jest.fn(),
       onClicked: onContextMenuClicked,
     },
+    sidePanel: {
+      setPanelBehavior: jest.fn(async () => {}),
+      setOptions: jest.fn(async () => {}),
+      open: jest.fn(async () => {}),
+    },
     commands: {
       onCommand,
     },
@@ -673,5 +678,40 @@ describe('background/service-worker.js', () => {
     sw.events.onPermissionsRemoved.emit({ origins: ['<all_urls>'] });
     await Promise.resolve();
     expect(sw.chrome.permissions.contains).toHaveBeenCalledTimes(3);
+  });
+
+  test('syncs Chrome Side Panel behavior on startup, uiMode changes, and context menu click', async () => {
+    const sw = loadServiceWorker({
+      sync: { uiMode: 'sidepanel', lazyLoadStartup: false },
+      tabs: [
+        { id: 1, windowId: 42, active: true, discarded: false, url: 'https://example.com' },
+      ],
+    });
+
+    await Promise.all(sw.events.onStartup.emit());
+    expect(sw.chrome.sidePanel.setPanelBehavior).toHaveBeenCalledWith({
+      openPanelOnActionClick: true,
+    });
+    expect(sw.chrome.sidePanel.setOptions).toHaveBeenCalledWith({
+      path: 'popup/popup.html?mode=sidepanel',
+      enabled: true,
+    });
+
+    // Switch back to popup mode via storage.onChanged
+    sw.syncArea._data.uiMode = 'popup';
+    sw.events.onStorageChanged.emit({ uiMode: { newValue: 'popup' } }, 'sync');
+    await Promise.resolve();
+    expect(sw.chrome.sidePanel.setPanelBehavior).toHaveBeenCalledWith({
+      openPanelOnActionClick: false,
+    });
+
+    // Context menu open-side-panel opens side panel for the clicked tab's window
+    await Promise.all(
+      sw.events.onContextMenuClicked.emit(
+        { menuItemId: 'open-side-panel' },
+        { id: 1, windowId: 42, url: 'https://example.com' }
+      )
+    );
+    expect(sw.chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 42 });
   });
 });

@@ -8,6 +8,7 @@ const {
   MAX_WHITELIST_ITEMS,
   OPTIONAL_HOST_ORIGINS,
   SUPPORTED_THEMES,
+  SUPPORTED_UI_MODES,
   isValidDomain,
   normalizeDomain,
   isValidUrl,
@@ -64,6 +65,7 @@ const optSuspendMin          = document.getElementById('opt-suspend-minimize');
 const optShowBadge           = document.getElementById('opt-show-badge');
 const optMarkTitle           = document.getElementById('opt-mark-title');
 const optTheme               = document.getElementById('opt-theme');
+const optUiMode              = document.getElementById('opt-ui-mode');
 const optLang                = document.getElementById('opt-lang');
 const btnExportSettings      = document.getElementById('btn-export-settings');
 const btnImportSettings      = document.getElementById('btn-import-settings');
@@ -719,6 +721,12 @@ optTheme?.addEventListener('change', async () => {
   showToast(I18n.t('toastSaved'));
 });
 
+optUiMode?.addEventListener('change', async () => {
+  const uiMode = SUPPORTED_UI_MODES.includes(optUiMode.value) ? optUiMode.value : 'popup';
+  await chrome.storage.sync.set({ uiMode });
+  showToast(I18n.t('toastSaved'));
+});
+
 // ---------------------------------------------------------------------------
 // Local JSON Backup & Restore (zero network, strictly sanitized)
 // ---------------------------------------------------------------------------
@@ -746,6 +754,9 @@ function applySettingsToForm(settings) {
   if (optTheme) {
     optTheme.value = settings.theme;
     applyTheme(settings.theme);
+  }
+  if (optUiMode) {
+    optUiMode.value = settings.uiMode;
   }
 
   const langOpt = optLang.querySelector(`option[value="${settings.userLanguage}"]`);
@@ -909,6 +920,7 @@ async function init() {
   I18n.apply();
   applySelectI18n(optLang);
   if (optTheme) applySelectI18n(optTheme);
+  if (optUiMode) applySelectI18n(optUiMode);
   document.title = I18n.t('settingsTitle');
   if (statsEstimationNote) {
     statsEstimationNote.textContent = I18n.t('statsEstimationNote', { mb: RAM_PER_TAB_MB });
@@ -948,12 +960,19 @@ async function init() {
 
   // Keep Statistics live while Options page is open on the #stats tab
   chrome.storage?.onChanged?.addListener((changes, area) => {
-    if (area === 'sync' && changes.theme) {
-      const nextTheme = SUPPORTED_THEMES.includes(changes.theme.newValue)
-        ? changes.theme.newValue
-        : 'auto';
-      applyTheme(nextTheme);
-      if (optTheme) optTheme.value = nextTheme;
+    if (area === 'sync') {
+      if (changes.theme) {
+        const nextTheme = SUPPORTED_THEMES.includes(changes.theme.newValue)
+          ? changes.theme.newValue
+          : 'auto';
+        applyTheme(nextTheme);
+        if (optTheme) optTheme.value = nextTheme;
+      }
+      if (changes.uiMode && optUiMode) {
+        optUiMode.value = SUPPORTED_UI_MODES.includes(changes.uiMode.newValue)
+          ? changes.uiMode.newValue
+          : 'popup';
+      }
       return;
     }
     if (area !== 'local') return;

@@ -36,13 +36,19 @@ describe('manifest.json — basic structure', () => {
     expect(manifest.options_ui.page).toBe('options/options.html');
     expect(fs.existsSync(path.join(ROOT_DIR, manifest.options_ui.page))).toBe(true);
   });
+
+  test('defines a side_panel default_path that exists on disk', () => {
+    expect(manifest.side_panel).toBeDefined();
+    expect(manifest.side_panel.default_path).toBe('popup/popup.html');
+    expect(fs.existsSync(path.join(ROOT_DIR, manifest.side_panel.default_path))).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
 // Required permissions
 // ---------------------------------------------------------------------------
 describe('manifest.json — required permissions', () => {
-  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus', 'system.memory', 'favicon'])(
+  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus', 'system.memory', 'favicon', 'sidePanel'])(
     'has %s permission',
     (perm) => {
       expect(manifest.permissions).toContain(perm);

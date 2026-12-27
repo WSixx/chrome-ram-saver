@@ -23,6 +23,7 @@
   const OPTIONAL_HOST_ORIGINS = Object.freeze(['<all_urls>']);
   const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'en', 'pt_BR', 'es']);
   const SUPPORTED_THEMES = Object.freeze(['auto', 'light', 'dark']);
+  const SUPPORTED_UI_MODES = Object.freeze(['popup', 'sidepanel']);
   const TIMER_PRESETS_MINUTES = Object.freeze([2, 5, 10, 15, 30, 60, 120, 240, 480, 720]);
   const SNOOZE_PRESETS_MINUTES = Object.freeze([30, 60, 120, 240]);
   const SYSTEM_URL_PREFIXES = Object.freeze([
@@ -41,6 +42,7 @@
     whitelistUrls: [],
     userLanguage: 'auto',
     theme: 'auto',
+    uiMode: 'popup',
     // Behavior toggles
     noSuspendAudio: true,
     noSuspendPinned: true,
@@ -595,6 +597,10 @@
 
     if (typeof raw.theme === 'string' && SUPPORTED_THEMES.includes(raw.theme)) {
       clean.theme = raw.theme;
+    }
+
+    if (typeof raw.uiMode === 'string' && SUPPORTED_UI_MODES.includes(raw.uiMode)) {
+      clean.uiMode = raw.uiMode;
     }
 
     if (Array.isArray(raw.whitelist)) {
@@ -1652,6 +1658,7 @@
     OPTIONAL_HOST_ORIGINS,
     SUPPORTED_LANGUAGES,
     SUPPORTED_THEMES,
+    SUPPORTED_UI_MODES,
     TIMER_PRESETS_MINUTES,
     SNOOZE_PRESETS_MINUTES,
     SYSTEM_URL_PREFIXES,

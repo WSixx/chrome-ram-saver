@@ -13,7 +13,8 @@
     "tabGroups",
     "contextMenus",
     "system.memory",
-    "favicon"
+    "favicon",
+    "sidePanel"
   ],
   "optional_host_permissions": [
     "<all_urls>"
@@ -49,6 +50,9 @@
   "options_ui": {
     "page": "options/options.html",
     "open_in_tab": true
+  },
+  "side_panel": {
+    "default_path": "popup/popup.html"
   },
   "icons": {
     "16": "icons/icon16.png",
