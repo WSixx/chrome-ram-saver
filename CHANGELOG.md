@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.15.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.14.0...v1.15.0) (2026-12-27)
+
+
+### Features
+
+* add Chrome native Side Panel mode ([426a7e9](https://github.com/WSixx/chrome-ram-saver/commit/426a7e9f256c37ba362d0756f49e193959b9f24a))
+* add Chrome native Side Panel mode ([1860738](https://github.com/WSixx/chrome-ram-saver/commit/1860738f35302b3ae9bfe62cf2eb0749adce6068))
+
 ## [1.14.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.3...v1.14.0) (2026-12-27)
 
 
