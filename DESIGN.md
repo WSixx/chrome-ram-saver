@@ -92,7 +92,7 @@ No web fonts are loaded (the site, like the extension, makes zero third-party re
   2. Guards: wide table 7 columns, real popup screenshot 5 columns, full height.
   3. Screens: uneven set of three real screenshots (7 / 5 / 12 columns), staggered.
   4. Audit (paper): large figures left, real `manifest.json` CSP excerpt right.
-  5. Install: heading and download on the left, ordered list on the right, name at full width as the footer.
+  5. Install: heading and Chrome Web Store button on the left, manual release ordered list on the right; compact footer with icon, wordmark, one-line description and links.
 - **No empty halves:** when text takes one side, a picture, a list or a figure takes the other.
 
 ## 6. Depth & Elevation

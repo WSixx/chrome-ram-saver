@@ -342,26 +342,6 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Footer wordmark, fitted to the content width by measurement
-  // ---------------------------------------------------------------------------
-  function fitFootName() {
-    const el = document.getElementById('foot-name');
-    if (!el) return;
-    const fit = () => {
-      el.style.fontSize = '100px';
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const natural = range.getBoundingClientRect().width;
-      const room = el.getBoundingClientRect().width;
-      if (natural > 0 && room > 0) {
-        el.style.fontSize = `${Math.floor((100 * room) / natural * 0.99 * 10) / 10}px`;
-      }
-    };
-    fit();
-    globalThis.addEventListener('resize', fit);
-  }
-
-  // ---------------------------------------------------------------------------
   // Boot
   // ---------------------------------------------------------------------------
   function boot() {
@@ -371,7 +351,6 @@
       initLanguageSwitch();
       applyLanguage(resolveInitialLanguage());
       initReveal();
-      fitFootName();
     } catch {
       // Never leave content hidden if something above fails.
       root.classList.remove('js');

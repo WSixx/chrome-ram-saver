@@ -182,17 +182,21 @@ p + p { margin-top: 0.9em; }
 /* ---------- install ---------- */
 .install-text { grid-column: 1 / 6; display: flex; flex-direction: column; gap: 1.5rem; align-items: flex-start; }
 .install-steps { grid-column: 7 / 13; }
+.install-manual { margin-bottom: 1rem; }
 .steps { padding-left: 1.5em; font-size: var(--step-lead); line-height: 1.3; letter-spacing: -0.01em; }
 .steps li { padding-left: 0.5rem; }
 .steps li + li { margin-top: 1.25rem; }
 .steps + p { margin-top: 2rem; color: var(--muted); font-size: var(--step-body); }
 
 /* ---------- footer ---------- */
-.foot { background: var(--surface); padding-top: clamp(3rem, 6vw, 5rem); padding-bottom: 2rem; }
-.foot-name { max-width: none; font-size: 17vw; font-weight: 700; line-height: 0.82; letter-spacing: -0.05em; white-space: nowrap; margin-left: -0.04em; }
-.foot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.5rem 3rem; margin-top: clamp(2rem, 4vw, 3rem); }
-.foot-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; font-size: var(--step-body); }
-.foot-legal { max-width: 46ch; color: var(--muted); font-size: var(--step-small); }
+.foot { background: var(--surface); padding-block: clamp(2.5rem, 5vw, 4rem) clamp(1.75rem, 3vw, 2.5rem); }
+.foot-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2rem 3rem; }
+.foot-brand { display: flex; flex-direction: column; gap: 0.75rem; max-width: 34ch; }
+.foot-brand .brand { font-size: 1.25rem; }
+.foot-tagline { color: var(--muted); font-size: var(--step-small); line-height: 1.5; }
+.foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1.75rem; font-size: var(--step-small); padding-top: 0.25rem; }
+.foot-bottom { margin-top: clamp(2rem, 4vw, 3rem); padding-top: 1.25rem; background: transparent; }
+.foot-legal { max-width: 56ch; color: var(--muted); font-size: var(--step-small); }
 
 /* ---------- privacy page ---------- */
 .doc-head { padding-top: clamp(1.5rem, 4vw, 3.5rem); padding-bottom: calc(var(--section) / 3); }
@@ -264,10 +268,7 @@ p + p { margin-top: 0.9em; }
   .shot-tabs { grid-column: 1 / -1; }
   .fact { grid-template-columns: 1fr; padding: 1.25rem; }
   .audit-code pre { padding: 1rem; font-size: 0.8125rem; }
-  .foot-name { font-size: 19vw; }
-}
-
-@media (min-width: 1920px) {
-  .foot-name { font-size: 20rem; }
+  .foot-top { flex-direction: column; gap: 1.5rem; }
+  .foot-links { gap: 0.625rem 1.25rem; }
 }
 
