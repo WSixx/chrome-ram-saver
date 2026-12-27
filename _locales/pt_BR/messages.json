@@ -198,5 +198,15 @@
   "toastManyDuplicatesClosed": { "message": "✓ {count} abas duplicadas fechadas" },
   "untitledGroup": { "message": "Grupo" },
   "suspendGroupTitle": { "message": "Suspender abas deste grupo" },
-  "wakeGroupTitle": { "message": "Reativar abas deste grupo" }
+  "wakeGroupTitle": { "message": "Reativar abas deste grupo" },
+  "optionalHostPermTitle": { "message": "Acesso Avançado a Sites (Opcional)" },
+  "optionalHostPermDesc": { "message": "A suspensão principal funciona sem acesso aos sites. Conceda a permissão opcional para ativar proteção de formulários, detecção de PiP/chamadas e o indicador 💤 no título e favicon." },
+  "hostPermGranted": { "message": "Concedido" },
+  "hostPermNotGranted": { "message": "Não concedido" },
+  "grantHostPermBtn": { "message": "Conceder acesso aos sites" },
+  "revokeHostPermBtn": { "message": "Revogar acesso aos sites" },
+  "toastHostPermGranted": { "message": "✓ Acesso opcional aos sites concedido" },
+  "toastHostPermDenied": { "message": "Acesso aos sites não concedido" },
+  "toastHostPermRevoked": { "message": "✓ Acesso opcional aos sites revogado" },
+  "toastHostPermNeeded": { "message": "Salvo — conceda o acesso opcional acima para ativar este recurso" }
 }

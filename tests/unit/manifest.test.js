@@ -59,9 +59,10 @@ describe('manifest.json — required permissions', () => {
     expect(manifest.permissions).not.toContain('windows');
   });
 
-  test('has host_permissions with <all_urls> (required for chrome.scripting.executeScript)', () => {
-    expect(manifest.host_permissions).toBeDefined();
-    expect(manifest.host_permissions).toContain('<all_urls>');
+  test('declares <all_urls> as optional_host_permissions instead of mandatory host_permissions', () => {
+    expect(manifest.host_permissions).toBeUndefined();
+    expect(manifest.optional_host_permissions).toBeDefined();
+    expect(manifest.optional_host_permissions).toContain('<all_urls>');
   });
 });
 

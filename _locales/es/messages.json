@@ -198,5 +198,15 @@
   "toastManyDuplicatesClosed": { "message": "✓ {count} pestañas duplicadas cerradas" },
   "untitledGroup": { "message": "Grupo" },
   "suspendGroupTitle": { "message": "Suspender pestañas de este grupo" },
-  "wakeGroupTitle": { "message": "Reactivar pestañas de este grupo" }
+  "wakeGroupTitle": { "message": "Reactivar pestañas de este grupo" },
+  "optionalHostPermTitle": { "message": "Acceso Avanzado a Sitios (Opcional)" },
+  "optionalHostPermDesc": { "message": "La suspensión principal funciona sin acceso a sitios. Concede el permiso opcional para activar protección de formularios, detección de PiP/llamadas y el indicador 💤 en título y favicon." },
+  "hostPermGranted": { "message": "Concedido" },
+  "hostPermNotGranted": { "message": "No concedido" },
+  "grantHostPermBtn": { "message": "Conceder acceso a sitios" },
+  "revokeHostPermBtn": { "message": "Revocar acceso a sitios" },
+  "toastHostPermGranted": { "message": "✓ Acceso opcional a sitios concedido" },
+  "toastHostPermDenied": { "message": "No se concedió acceso a sitios" },
+  "toastHostPermRevoked": { "message": "✓ Acceso opcional a sitios revocado" },
+  "toastHostPermNeeded": { "message": "Guardado — concede el acceso opcional arriba para activar esta función" }
 }

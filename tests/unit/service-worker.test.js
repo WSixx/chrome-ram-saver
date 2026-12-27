@@ -58,6 +58,7 @@ function loadServiceWorker({
   tabs = [],
   memInfo = { capacity: 16 * 1024 ** 3, availableCapacity: 4 * 1024 ** 3 },
   online = true,
+  hostPermission = true,
   executeScriptResult = [{ result: { aborted: false, reason: null, faviconChanged: false } }],
 } = {}) {
   const syncArea = createStorageArea({ ...shared.DEFAULT_SETTINGS, ...sync });
@@ -79,6 +80,9 @@ function loadServiceWorker({
   const onWindowRemoved = createEvent();
   const onFocusChanged = createEvent();
   const onCommand = createEvent();
+  const onPermissionsAdded = createEvent();
+  const onPermissionsRemoved = createEvent();
+  let hostPermissionGranted = Boolean(hostPermission);
 
   const chromeMock = {
     runtime: {
@@ -149,6 +153,11 @@ function loadServiceWorker({
     },
     scripting: {
       executeScript: jest.fn(async () => executeScriptResult),
+    },
+    permissions: {
+      contains: jest.fn(async () => hostPermissionGranted),
+      onAdded: onPermissionsAdded,
+      onRemoved: onPermissionsRemoved,
     },
     system: {
       memory: {
@@ -224,6 +233,11 @@ function loadServiceWorker({
       onCreated,
       onContextMenuClicked,
       onStorageChanged,
+      onPermissionsAdded,
+      onPermissionsRemoved,
+    },
+    setHostPermission: (val) => {
+      hostPermissionGranted = Boolean(val);
     },
   };
 }
@@ -608,5 +622,56 @@ describe('background/service-worker.js', () => {
     const suspWin = await sw.sendMessage({ action: 'suspendWindowTabs', windowId: 2 });
     expect(suspWin).toEqual({ suspended: 1 });
     expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(5);
+  });
+
+  test('skips executeScript and still discards tabs when optional host permission is not granted', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { noSuspendForms: true, noSuspendMedia: true, markSuspendedTitle: true, thresholdMinutes: 30 },
+      session: { tab_2: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://idle.example.com' },
+      ],
+      hostPermission: false,
+    });
+
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.scripting.executeScript).not.toHaveBeenCalled();
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+  });
+
+  test('refreshes cached optional host permission on chrome.permissions.onAdded and onRemoved', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { noSuspendForms: true, markSuspendedTitle: true, thresholdMinutes: 30 },
+      session: { tab_2: oldTime, tab_3: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://first.example.com' },
+        { id: 3, windowId: 1, active: false, discarded: false, url: 'https://second.example.com' },
+      ],
+      hostPermission: false,
+    });
+
+    // Without permission: skips executeScript
+    await sw.sendMessage({ action: 'suspendTab', tabId: 2 });
+    expect(sw.chrome.scripting.executeScript).not.toHaveBeenCalled();
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+
+    // Grant permission dynamically and emit onAdded
+    sw.setHostPermission(true);
+    sw.events.onPermissionsAdded.emit({ origins: ['<all_urls>'] });
+    await Promise.resolve();
+
+    await sw.sendMessage({ action: 'suspendTab', tabId: 3 });
+    expect(sw.chrome.scripting.executeScript).toHaveBeenCalledTimes(1);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(3);
+
+    // Revoke permission dynamically and emit onRemoved
+    sw.setHostPermission(false);
+    sw.events.onPermissionsRemoved.emit({ origins: ['<all_urls>'] });
+    await Promise.resolve();
+    expect(sw.chrome.permissions.contains).toHaveBeenCalledTimes(3);
   });
 });
