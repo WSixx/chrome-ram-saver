@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.13.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.6...v1.13.0) (2026-12-27)
+
+
+### Features
+
+* add JSON backup, tab groups actions, duplicate closer, theme pi… ([7a0595f](https://github.com/WSixx/chrome-ram-saver/commit/7a0595febb1aa1cc973cf39fd35cc6cd9fce20d3))
+
 ## [1.12.6](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.5...v1.12.6) (2026-12-27)
 
 
