@@ -55,10 +55,11 @@ npm run lint           # ESLint static analysis (0 errors/warnings expected)
 npm run test:unit      # Jest unit tests (logic, SW, security, manifest, i18n, performance)
 npm run test:perf      # Performance & IPC regression guards (required CI gate)
 npm run bench          # Full performance benchmark report (V8 hot paths, SW IPC, i18n)
+npm run bench:compare  # Compare current branch against the saved benchmark baseline
 npm run test:coverage  # Unit tests with coverage report
 ```
 
-> **Performance Regression Gate:** Every Pull Request runs the required **`Performance Benchmarks & Regression Guards`** CI job (`npm run test:perf` + `npm run bench`) before E2E tests execute. Changes that introduce redundant Service Worker IPCs, startup script injections, or hot-path throughput regressions will fail CI.
+> **Performance Regression Gate:** Every Pull Request runs the required **`Performance Benchmarks & Regression Guards`** CI job (`npm run test:perf` + comparison against the latest GitHub Release's `benchmark-baseline.json` asset) before E2E tests execute, posting/updating a Markdown comparison table on the PR. Changes that introduce redundant Service Worker IPCs, startup script injections, or hot-path throughput regressions will fail CI. Every new release automatically updates `benchmark-baseline.json`.
 
 To run Playwright end-to-end tests:
 
