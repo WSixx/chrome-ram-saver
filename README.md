@@ -20,18 +20,19 @@
 - ⚡ **Automatic suspension** — tabs inactive for a configurable time are suspended using Chrome's native `tabs.discard()` API
 - ⏸ **Temporary pause (Snooze)** — pause auto-suspension for 30 min, 1h, 2h, or 4h with automatic resume via `chrome.alarms`
 - 🧠 **Live system RAM monitor & smart threshold** — view real system RAM usage locally (`chrome.system.memory`) and optionally auto-suspend only when RAM pressure exceeds a configurable percentage
-- 💾 **Expanded local statistics** — track real-time session savings, daily suspensions, simultaneous peak records, and automatic vs. manual breakdown
-- 📑 **Window tabs manager** — real-time tab drawer in popup with status filter pills, per-tab countdown/immunity reason, background individual wake (`🔄`), and bulk "Wake all"
-- 🎵 **Smart exclusions** — configurable protection for audio, pinned tabs, tab groups, unsaved forms, offline state, and Picture-in-Picture / active calls (camera/mic streams)
-- 🛡️ **Whitelist** — exclude domains or specific URLs from ever being suspended
+- 💾 **Expanded local statistics & 7-day history** — track real-time session savings, daily suspensions, 7-day visual bar chart, simultaneous peak records, and automatic vs. manual breakdown
+- 📑 **Window tabs manager** — live-updating tab drawer in popup with status filter pills, color-coded Chrome Tab Groups badges & group suspend/wake bar, duplicate tab detector & one-click closer (`🧹`), per-tab countdown/immunity reason, "This window" vs. "All windows" quick actions, background individual wake (`🔄`), and bulk "Wake all"
+- 🎵 **Smart exclusions** — configurable protection for audio, pinned tabs, tab groups, `userActivation`-aware unsaved forms (including `<select>` and modern `contenteditable` editors), browser-protected (`autoDiscardable`) & loading tabs, offline state, and Picture-in-Picture / active calls (camera/mic streams)
+- 🛡️ **Whitelist with search & batch add** — exclude domains (including `localhost`, IPv4, and ports) or specific URLs, filter entries in real time, paste multiple items at once, with automatic 8 KB sync quota protection
+- 📦 **Local JSON Backup & Restore** — export and import all settings and whitelists locally as a validated JSON file (zero cloud/external servers)
 - 🎚️ **Flexible extended timer** — slider and quick presets from 1 minute up to 12 hours
 - 💤 **Visual indicators** — suspended tabs show a 💤 in the title and a gray "Z" favicon in Chrome's tab bar
 - 🌍 **Trilingual** — English, Português (Brasil), and Español with a language picker
-- 🌙 **Dark/Light mode** — follows your system theme automatically
+- 🌙 **Manual & System Theme Picker** — choose Light, Dark, or Auto (system) mode with zero-flash persistence
 - 🔘 **Global toggle** — pause all auto-suspension without uninstalling
 - 🖱️ **Context menu** — right-click anywhere to suspend the current tab, suspend other tabs, wake suspended tabs in the window, or whitelist the domain
 - ⌨️ **Keyboard shortcuts** — `Alt+Shift+S` to suspend current tab, `Alt+Shift+O` to suspend other tabs (fully customizable in Chrome)
-- 📌 **Suspend on minimize** — suspend tabs when Chrome loses focus
+- 📌 **Suspend on minimize** — suspend tabs when Chrome windows are minimized
 - 🚀 **Advanced optimization** — lazy startup loading, active tab limit, aggressive saving mode, and RAM-pressure gating
 - 🔒 **100% Privacy & Zero Telemetry** — no tracking, no analytics, no external servers; everything stays local on your machine
 
@@ -144,7 +145,7 @@ Opens Chrome with the extension installed and tests the real UI.
 npm run test:e2e
 ```
 
-Covers popup (toggle, timer, snooze, live system RAM bar, window tabs manager, stats, buttons) and options page (slider, presets, all toggles, whitelist CRUD, advanced section, stats, about) without console or CSP errors.
+Covers popup (toggle, timer, snooze, live system RAM bar, window tabs manager, tab groups, duplicates, window scope, stats, buttons) and options page (slider, presets, theme picker, local JSON backup/restore, all toggles, whitelist search/batch/CRUD, advanced section, 7-day history stats, about) without console or CSP errors.
 
 ### Code Quality & Linting
 
