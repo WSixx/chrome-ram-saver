@@ -104,6 +104,34 @@ input:focus-visible,
   gap: 8px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-icon-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
+}
+
+.btn-icon-header:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: rgba(13, 148, 136, 0.08);
+}
+
 .header-icon {
   width: 28px;
   height: 28px;
@@ -1094,4 +1122,49 @@ input:focus-visible,
 .group-color-purple { background-color: #7C3AED; }
 .group-color-cyan   { background-color: #0891B2; }
 .group-color-orange { background-color: #EA580C; }
+
+/* -------------------------------------------------------------------------- */
+/* Chrome Native Side Panel Mode                                               */
+/* -------------------------------------------------------------------------- */
+html.sidepanel-mode,
+html.sidepanel-mode body {
+  width: 100%;
+  min-width: 280px;
+  height: 100vh;
+  overflow: hidden;
+}
+
+html.sidepanel-mode .popup-root {
+  height: 100vh;
+  overflow: hidden;
+}
+
+html.sidepanel-mode #btn-side-panel {
+  display: none;
+}
+
+html.sidepanel-mode .tabs-manager-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html.sidepanel-mode .tabs-manager-card.collapsed {
+  flex: 0 0 auto;
+}
+
+html.sidepanel-mode .tabs-manager-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html.sidepanel-mode .tabs-list {
+  flex: 1;
+  max-height: none;
+  min-height: 120px;
+  overflow-y: auto;
+}
 

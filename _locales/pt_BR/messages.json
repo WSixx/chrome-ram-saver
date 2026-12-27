@@ -208,5 +208,11 @@
   "toastHostPermGranted": { "message": "✓ Acesso opcional aos sites concedido" },
   "toastHostPermDenied": { "message": "Acesso aos sites não concedido" },
   "toastHostPermRevoked": { "message": "✓ Acesso opcional aos sites revogado" },
-  "toastHostPermNeeded": { "message": "Salvo — conceda o acesso opcional acima para ativar este recurso" }
+  "toastHostPermNeeded": { "message": "Salvo — conceda o acesso opcional acima para ativar este recurso" },
+  "openSidePanelTitle": { "message": "Abrir no Painel Lateral" },
+  "uiModeLabel": { "message": "Modo de interface" },
+  "uiModeDesc": { "message": "Escolha se clicar no ícone da barra abre o popup compacto ou o Painel Lateral persistente do Chrome." },
+  "uiModePopup": { "message": "Popup (compacto)" },
+  "uiModeSidePanel": { "message": "Painel Lateral (persistente)" },
+  "menuOpenSidePanel": { "message": "Abrir Painel Lateral" }
 }

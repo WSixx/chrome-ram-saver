@@ -76,6 +76,7 @@ function getLocalFaviconUrl(tab) {
 // DOM refs
 // ---------------------------------------------------------------------------
 const globalToggle      = document.getElementById('global-toggle');
+const btnSidePanel      = document.getElementById('btn-side-panel');
 const statusDot         = document.getElementById('status-dot');
 const statusText        = document.getElementById('status-text');
 const snoozeControls    = document.getElementById('snooze-controls');
@@ -110,9 +111,14 @@ const tabsList          = document.getElementById('tabs-list');
 const tabsEmpty         = document.getElementById('tabs-empty');
 const tabItemTemplate   = document.getElementById('tab-item-template');
 
+let _isSidePanel = new URLSearchParams(window.location.search).get('mode') === 'sidepanel';
+if (_isSidePanel) {
+  document.documentElement.classList.add('sidepanel-mode');
+}
+
 // Apply synchronous localStorage hint before first paint to prevent layout shift
 try {
-  if (localStorage.getItem('popupTabsCollapsed') === '1') {
+  if (!_isSidePanel && localStorage.getItem('popupTabsCollapsed') === '1') {
     tabsManagerCard?.classList.add('collapsed');
     tabsManagerHeader?.setAttribute('aria-expanded', 'false');
   }
@@ -819,7 +825,9 @@ tabsList?.addEventListener('click', async (e) => {
   if (isDiscarded) {
     try { await chrome.tabs.reload(tabId); } catch { /* ignore */ }
   }
-  window.close();
+  if (!_isSidePanel) {
+    window.close();
+  }
 });
 
 // Filter pills
@@ -1090,6 +1098,26 @@ btnSuspendWindow?.addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Open in Chrome Side Panel
+// ---------------------------------------------------------------------------
+btnSidePanel?.addEventListener('click', async () => {
+  if (!chrome.sidePanel?.open) return;
+  try {
+    let windowId = _rawWindowTabs[0]?.windowId;
+    if (windowId === undefined && chrome.windows?.getCurrent) {
+      const win = await chrome.windows.getCurrent();
+      windowId = win?.id;
+    }
+    if (windowId !== undefined) {
+      await chrome.sidePanel.open({ windowId });
+      window.close();
+    }
+  } catch {
+    // Ignore transient sidePanel open errors
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 btnSettings.addEventListener('click', () => {
@@ -1256,16 +1284,37 @@ async function init() {
     fetchSystemMemory()
   ]);
 
+  // Detect Side Panel context even if opened via default_path without query param
+  if (!_isSidePanel && chrome.runtime?.getContexts) {
+    try {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL', 'POPUP'] });
+      const hasSidePanel = contexts.some((c) => c.contextType === 'SIDE_PANEL');
+      const hasPopup = contexts.some((c) => c.contextType === 'POPUP');
+      if (hasSidePanel && !hasPopup) {
+        _isSidePanel = true;
+        document.documentElement.classList.add('sidepanel-mode');
+      }
+    } catch {
+      // Ignore if getContexts is unavailable
+    }
+  }
+
+  if (btnSidePanel && (_isSidePanel || !chrome.sidePanel?.open)) {
+    btnSidePanel.classList.add('hidden');
+  }
+
   _settings = sanitizeSettings(settings);
   applyTheme(_settings.theme);
   _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
   _pausedUntil = typeof localState.pausedUntil === 'number' ? localState.pausedUntil : 0;
   _rawWindowTabs = windowTabs;
-  _isCollapsed = Boolean(localState.popupTabsCollapsed);
-  try {
-    localStorage.setItem('popupTabsCollapsed', _isCollapsed ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
+  _isCollapsed = _isSidePanel ? false : Boolean(localState.popupTabsCollapsed);
+  if (!_isSidePanel) {
+    try {
+      localStorage.setItem('popupTabsCollapsed', _isCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage restrictions
+    }
   }
 
   tabsManagerCard?.classList.toggle('collapsed', _isCollapsed);

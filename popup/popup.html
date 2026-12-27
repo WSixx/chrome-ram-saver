@@ -15,12 +15,21 @@
         <img src="../icons/icon48.png" alt="RAM Saver" class="header-icon" />
         <span class="header-title">RAM Saver</span>
       </div>
-      <label class="toggle" id="toggle-label">
-        <input type="checkbox" id="global-toggle" data-i18n-aria-label="enableAutoSuspend" />
-        <span class="toggle-track">
-          <span class="toggle-thumb"></span>
-        </span>
-      </label>
+      <div class="header-actions">
+        <button
+          type="button"
+          class="btn-icon-header"
+          id="btn-side-panel"
+          data-i18n-title="openSidePanelTitle"
+          data-i18n-aria-label="openSidePanelTitle"
+        >◫</button>
+        <label class="toggle" id="toggle-label">
+          <input type="checkbox" id="global-toggle" data-i18n-aria-label="enableAutoSuspend" />
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+        </label>
+      </div>
     </header>
 
     <!-- Status badge + Snooze controls -->

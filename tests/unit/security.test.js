@@ -172,7 +172,7 @@ describe('isValidUrl() & sanitizeSettings() hardening', () => {
 
   test('sanitizeSettings() drops unknown keys, clamps numeric bounds, and validates arrays', () => {
     const dirty = JSON.parse(
-      '{"__proto__":{"polluted":true},"evilKey":123,"enabled":"yes","thresholdMinutes":99999,"activeTabLimitCount":-5,"memoryThresholdPercent":10,"userLanguage":"fr","whitelist":["github.com",123,""],"whitelistUrls":["https://example.com/app",null]}'
+      '{"__proto__":{"polluted":true},"evilKey":123,"enabled":"yes","thresholdMinutes":99999,"activeTabLimitCount":-5,"memoryThresholdPercent":10,"userLanguage":"fr","uiMode":"invalid","whitelist":["github.com",123,""],"whitelistUrls":["https://example.com/app",null]}'
     );
     const clean = sanitizeSettings(dirty);
 
@@ -183,6 +183,8 @@ describe('isValidUrl() & sanitizeSettings() hardening', () => {
     expect(clean.activeTabLimitCount).toBe(1);
     expect(clean.memoryThresholdPercent).toBe(50);
     expect(clean.userLanguage).toBe(DEFAULT_SETTINGS.userLanguage);
+    expect(clean.uiMode).toBe(DEFAULT_SETTINGS.uiMode);
+    expect(sanitizeSettings({ uiMode: 'sidepanel' }).uiMode).toBe('sidepanel');
     expect(clean.whitelist).toEqual(['github.com']);
     expect(clean.whitelistUrls).toEqual(['https://example.com/app']);
   });

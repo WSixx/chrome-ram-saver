@@ -226,6 +226,26 @@ test.describe('Popup', () => {
     const row = popup.locator('#current-tab-row');
     await expect(row).toBeAttached();
   });
+
+  test('renders Side Panel button in popup and activates full-height layout in sidepanel mode', async () => {
+    await expect(popup.locator('#btn-side-panel')).toBeVisible();
+
+    const sidePanelPage = await openExtensionPage('popup/popup.html?mode=sidepanel');
+    const consoleErrors = [];
+    sidePanelPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    sidePanelPage.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    await sidePanelPage.waitForLoadState('domcontentloaded');
+    await sidePanelPage.waitForTimeout(400);
+
+    await expect(sidePanelPage.locator('html')).toHaveClass(/sidepanel-mode/);
+    await expect(sidePanelPage.locator('#btn-side-panel')).toBeHidden();
+    await expect(sidePanelPage.locator('#tabs-manager-card')).not.toHaveClass(/collapsed/);
+    expect(consoleErrors).toEqual([]);
+    await sidePanelPage.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -347,6 +367,19 @@ test.describe('Options Page', () => {
     // Restore auto
     await select.selectOption('auto');
     await expect(options.locator('html')).not.toHaveAttribute('data-theme', /.+/);
+  });
+
+  test('interface mode selector switches between popup and sidepanel', async () => {
+    const select = options.locator('#opt-ui-mode');
+    await expect(select).toBeVisible();
+    await expect(select.locator('option')).toHaveCount(2);
+
+    await select.selectOption('sidepanel');
+    await expect(select).toHaveValue('sidepanel');
+
+    // Restore popup default
+    await select.selectOption('popup');
+    await expect(select).toHaveValue('popup');
   });
 
   test('backup export and import controls are visible', async () => {
