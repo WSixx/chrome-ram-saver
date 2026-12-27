@@ -111,6 +111,8 @@ const brandVersion           = document.getElementById('brand-version');
 const aboutVersion           = document.getElementById('about-version');
 const shortcutSuspendCurrent = document.getElementById('shortcut-suspend-current');
 const shortcutSuspendOthers  = document.getElementById('shortcut-suspend-others');
+const shortcutSuspendLeft    = document.getElementById('shortcut-suspend-left');
+const shortcutSuspendRight   = document.getElementById('shortcut-suspend-right');
 const toast                  = document.getElementById('toast');
 
 // ---------------------------------------------------------------------------
@@ -893,6 +895,12 @@ function renderShortcuts(commands) {
   }
   if (shortcutSuspendOthers) {
     shortcutSuspendOthers.textContent = byName.get('suspend-other-tabs') || I18n.t('shortcutNotSet');
+  }
+  if (shortcutSuspendLeft) {
+    shortcutSuspendLeft.textContent = byName.get('suspend-left-tabs') || I18n.t('shortcutNotSet');
+  }
+  if (shortcutSuspendRight) {
+    shortcutSuspendRight.textContent = byName.get('suspend-right-tabs') || I18n.t('shortcutNotSet');
   }
 }
 

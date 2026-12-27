@@ -21,6 +21,8 @@ const {
   compileWhitelist,
   findMatchingDomain,
   findMatchingUrl,
+  getDomainSnoozeUntil,
+  getTabSnoozeUntil,
   getTabImmunityReason,
   getTabRemainingMs
 } = globalThis.RamSaverUtils;
@@ -91,10 +93,14 @@ const sysRamBarFill     = document.getElementById('sys-ram-bar-fill');
 const timerSelect       = document.getElementById('timer-select');
 const btnSuspendAll     = document.getElementById('btn-suspend-all');
 const btnSuspendWindow  = document.getElementById('btn-suspend-window');
+const btnSuspendLeft    = document.getElementById('btn-suspend-left');
+const btnSuspendRight   = document.getElementById('btn-suspend-right');
 const btnSettings       = document.getElementById('btn-settings');
 const btnWlDomain       = document.getElementById('btn-wl-domain');
 const btnWlUrl          = document.getElementById('btn-wl-url');
 const btnWlTab          = document.getElementById('btn-wl-tab');
+const tabSnoozeSelect   = document.getElementById('tab-snooze-select');
+const btnClearTabSnooze = document.getElementById('btn-clear-tab-snooze');
 const currentDomain     = document.getElementById('current-tab-domain');
 const currentTabRow     = document.getElementById('current-tab-row');
 const toast             = document.getElementById('toast');
@@ -240,6 +246,8 @@ function updateStatusUI(enabled, pausedUntil = _pausedUntil) {
 
   btnSuspendAll.disabled = !enabled;
   if (btnSuspendWindow) btnSuspendWindow.disabled = !enabled;
+  if (btnSuspendLeft) btnSuspendLeft.disabled = !enabled;
+  if (btnSuspendRight) btnSuspendRight.disabled = !enabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +354,24 @@ function renderCurrentTabRow(activeTab, exemptData) {
   btnWlUrl.dataset.action = isUrlWL ? 'remove' : 'add';
   btnWlUrl.dataset.matchedEntry = matchedUrl || '';
   btnWlTab.dataset.action = isTabExempt ? 'remove' : 'add';
+
+  if (btnClearTabSnooze) {
+    const now = Date.now();
+    const tabUntil = Number(exemptData[`snooze_tab_${activeTab.id}`]) || 0;
+    const domainUntil = getDomainSnoozeUntil(activeTab.url, exemptData, now);
+    const activeUntil = Math.max(tabUntil > now ? tabUntil : 0, domainUntil > now ? domainUntil : 0);
+    if (activeUntil > now) {
+      const rem = formatCompactRemaining(activeUntil - now);
+      btnClearTabSnooze.textContent = `⏰ ${rem} ✕`;
+      btnClearTabSnooze.dataset.clearTab = tabUntil > now ? '1' : '';
+      btnClearTabSnooze.dataset.clearDomain = domainUntil > now ? hostname : '';
+      btnClearTabSnooze.classList.remove('hidden');
+    } else {
+      btnClearTabSnooze.classList.add('hidden');
+      btnClearTabSnooze.dataset.clearTab = '';
+      btnClearTabSnooze.dataset.clearDomain = '';
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +517,7 @@ function getImmunityReasonLabel(reason) {
     case 'domain': return I18n.t('immunityDomain');
     case 'url': return I18n.t('immunityUrl');
     case 'exempt': return I18n.t('immunityExempt');
+    case 'snoozed': return I18n.t('immunitySnoozed');
     case 'system': return I18n.t('immunitySystem');
     default: return '';
   }
@@ -517,7 +544,15 @@ function buildWindowTabsDOM(tabs, sessionData) {
     const tab = tabs[i];
     const hostname = extractHostname(tab.url) || tab.url || '';
     const isExempt = Boolean(sessionData[`exempt_tab_${tab.id}`]);
-    const immunityReason = getTabImmunityReason(tab, _settings, isExempt, _compiledWhitelist);
+    const snoozedUntil = getTabSnoozeUntil(tab, sessionData, sessionData, now);
+    const immunityReason = getTabImmunityReason(
+      tab,
+      _settings,
+      isExempt,
+      _compiledWhitelist,
+      snoozedUntil,
+      now
+    );
     const immune = immunityReason !== null;
 
     let statusClass = 'pill-inactive';
@@ -541,8 +576,11 @@ function buildWindowTabsDOM(tabs, sessionData) {
       statusCategory = 'immune';
       const reasonLabel = getImmunityReasonLabel(immunityReason);
       if (reasonLabel) {
-        domainSuffix = ` • ${reasonLabel}`;
-        pillTooltip = `${labelImmune}: ${reasonLabel}`;
+        const extraTime = immunityReason === 'snoozed' && snoozedUntil > now
+          ? ` (${formatCompactRemaining(snoozedUntil - now)})`
+          : '';
+        domainSuffix = ` • ${reasonLabel}${extraTime}`;
+        pillTooltip = `${labelImmune}: ${reasonLabel}${extraTime}`;
       }
     } else if (autoActive) {
       const remainingMs = getTabRemainingMs(
@@ -715,18 +753,6 @@ function applyTabsFilter() {
   tabsEmpty?.classList.toggle('hidden', visibleCount > 0);
 }
 
-function buildSessionKeys(tabs, activeTab) {
-  if (_isCollapsed) {
-    return activeTab ? [`exempt_tab_${activeTab.id}`] : [];
-  }
-  const keys = [];
-  for (let i = 0; i < tabs.length; i++) {
-    const id = tabs[i].id;
-    keys.push(`exempt_tab_${id}`, `tab_${id}`);
-  }
-  return keys;
-}
-
 /**
  * Refreshes current tab whitelist state, window tabs drawer (if expanded),
  * and optionally session stats in a single batched pass.
@@ -759,9 +785,8 @@ async function refreshTabState({ reloadSettings = false, reloadStats = false } =
     const activeTab = windowTabs.find((t) => t.active) || null;
     updateTabsCountBadge(windowTabs);
 
-    const sessionKeys = buildSessionKeys(windowTabs, activeTab);
     const [sessionData, groupsMap] = await Promise.all([
-      sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+      chrome.storage.session.get(null).catch(() => ({})),
       !_isCollapsed ? fetchWindowTabGroups(windowTabs[0]?.windowId) : Promise.resolve(_windowGroups)
     ]);
     _windowGroups = groupsMap;
@@ -1034,6 +1059,54 @@ btnWlTab.addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Per-tab & Per-domain Snooze controls
+// ---------------------------------------------------------------------------
+tabSnoozeSelect?.addEventListener('change', () => {
+  const val = tabSnoozeSelect.value;
+  tabSnoozeSelect.value = '';
+  if (!val || !_currentTab?.id) return;
+  const [scope, minsRaw] = val.split(':');
+  const minutes = parseInt(minsRaw, 10);
+  if (!minutes || Number.isNaN(minutes)) return;
+
+  if (scope === 'tab') {
+    chrome.runtime.sendMessage({ action: 'snoozeTab', tabId: _currentTab.id, minutes }, async () => {
+      showToast(I18n.t('toastTabSnoozed', { time: formatTimerOptionLabel(minutes) }));
+      await refreshTabState();
+    });
+  } else if (scope === 'domain' && _currentHostname) {
+    chrome.runtime.sendMessage({ action: 'snoozeDomain', domain: _currentHostname, minutes }, async () => {
+      showToast(I18n.t('toastDomainSnoozed', { domain: _currentHostname, time: formatTimerOptionLabel(minutes) }));
+      await refreshTabState();
+    });
+  }
+});
+
+btnClearTabSnooze?.addEventListener('click', async () => {
+  if (!_currentTab?.id) return;
+  const clearTab = btnClearTabSnooze.dataset.clearTab === '1';
+  const clearDomain = btnClearTabSnooze.dataset.clearDomain || '';
+  const tasks = [];
+  if (clearTab) {
+    tasks.push(
+      new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: 'clearTabSnooze', tabId: _currentTab.id }, resolve);
+      })
+    );
+  }
+  if (clearDomain) {
+    tasks.push(
+      new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: 'clearDomainSnooze', domain: clearDomain }, resolve);
+      })
+    );
+  }
+  await Promise.all(tasks);
+  showToast(I18n.t('toastTabSnoozeCleared'));
+  await refreshTabState();
+});
+
+// ---------------------------------------------------------------------------
 // Global toggle
 // ---------------------------------------------------------------------------
 globalToggle.addEventListener('change', async () => {
@@ -1118,6 +1191,30 @@ btnSidePanel?.addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Suspend Left / Right Tabs
+// ---------------------------------------------------------------------------
+function runDirectionalSuspend(button, action) {
+  if (!button) return;
+  button.disabled = true;
+  const currentWindowId = _rawWindowTabs[0]?.windowId;
+  chrome.runtime.sendMessage({ action, windowId: currentWindowId }, async (response) => {
+    const count = !chrome.runtime.lastError ? (response?.suspended ?? 0) : 0;
+    if (count === 0) {
+      showToast(I18n.t('toastNoEligibleTabs'));
+    } else if (count === 1) {
+      showToast(I18n.t('toastOneTabSuspended'));
+    } else {
+      showToast(I18n.t('toastManyTabsSuspended', { count }));
+    }
+    await refreshTabState({ reloadStats: true });
+    button.disabled = !globalToggle.checked;
+  });
+}
+
+btnSuspendLeft?.addEventListener('click', () => runDirectionalSuspend(btnSuspendLeft, 'suspendLeftTabs'));
+btnSuspendRight?.addEventListener('click', () => runDirectionalSuspend(btnSuspendRight, 'suspendRightTabs'));
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 btnSettings.addEventListener('click', () => {
@@ -1152,9 +1249,8 @@ async function toggleTabsManager() {
     const tabs = _rawWindowTabs.length > 0
       ? _rawWindowTabs
       : await chrome.tabs.query({ currentWindow: true });
-    const sessionKeys = buildSessionKeys(tabs, null);
     const [sessionData, groupsMap] = await Promise.all([
-      sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+      chrome.storage.session.get(null).catch(() => ({})),
       fetchWindowTabGroups(tabs[0]?.windowId)
     ]);
     _windowGroups = groupsMap;
@@ -1321,12 +1417,11 @@ async function init() {
   tabsManagerHeader?.setAttribute('aria-expanded', String(!_isCollapsed));
 
   const activeTab = windowTabs.find((t) => t.active) || null;
-  const sessionKeys = buildSessionKeys(windowTabs, activeTab);
 
-  // Phase 2: Parallel load of locale JSON + session timestamps/exemptions + tab groups
+  // Phase 2: Parallel load of locale JSON + session timestamps/exemptions/snoozes + tab groups
   const [, sessionData, groupsMap] = await Promise.all([
     I18n.init(_settings.userLanguage),
-    sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+    chrome.storage.session.get(null).catch(() => ({})),
     !_isCollapsed ? fetchWindowTabGroups(windowTabs[0]?.windowId) : Promise.resolve(new Map())
   ]);
   _windowGroups = groupsMap;
@@ -1334,6 +1429,7 @@ async function init() {
   I18n.apply();
   applySelectI18n(timerSelect);
   applySelectI18n(snoozeSelect);
+  applySelectI18n(tabSnoozeSelect);
 
   globalToggle.checked = _settings.enabled;
   updateStatusUI(_settings.enabled, _pausedUntil);

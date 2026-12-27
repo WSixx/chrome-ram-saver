@@ -487,15 +487,73 @@ input:focus-visible,
 /* -------------------------------------------------------------------------- */
 .current-tab-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px 10px;
   box-shadow: var(--shadow);
   min-height: 36px;
+}
+
+.current-tab-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.current-tab-snooze {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+
+.tab-snooze-select {
+  flex: 1;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 20px 3px 7px;
+  font-size: 10.5px;
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364748B' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+}
+
+.tab-snooze-select:focus {
+  border-color: var(--teal);
+  outline: none;
+}
+
+.btn-clear-snooze {
+  background: rgba(245, 158, 11, 0.14);
+  color: #D97706;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.btn-clear-snooze:hover {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #D97706;
 }
 
 .current-tab-domain {
@@ -592,6 +650,17 @@ input:focus-visible,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 7px;
+}
+
+.actions-directional-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.btn-directional {
+  padding: 6px 10px;
+  font-size: 11px;
 }
 
 .btn-settings {

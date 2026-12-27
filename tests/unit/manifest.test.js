@@ -136,4 +136,11 @@ describe('manifest.json — commands', () => {
     expect(cmd).toBeDefined();
     expect(cmd.suggested_key.default).toBe('Alt+Shift+O');
   });
+
+  test('has suspend-left-tabs and suspend-right-tabs directional commands', () => {
+    expect(manifest.commands['suspend-left-tabs']).toBeDefined();
+    expect(manifest.commands['suspend-left-tabs'].suggested_key.default).toBe('Alt+Shift+Left');
+    expect(manifest.commands['suspend-right-tabs']).toBeDefined();
+    expect(manifest.commands['suspend-right-tabs'].suggested_key.default).toBe('Alt+Shift+Right');
+  });
 });

@@ -19,6 +19,7 @@ const {
   DEFAULT_SETTINGS,
   extractHostname,
   normalizeDomain,
+  isValidDomain,
   fitsSyncQuota,
   isSystemUrl,
   isPaused,
@@ -26,6 +27,8 @@ const {
   getLocalDateKey,
   updateDailyHistory,
   findDuplicateTabs,
+  filterDirectionalTabs,
+  getTabSnoozeUntil,
   sanitizeSettings,
   compileWhitelist,
   findMatchingDomain,
@@ -75,6 +78,8 @@ let sessionHydrated = false;
 let sessionLoadPromise = null;
 const sessionActivityMap = new Map(); // tabId -> lastActiveMs
 const sessionExemptSet = new Set();   // tabId
+const sessionTabSnoozeMap = new Map();    // tabId -> expiresAtMs
+const sessionDomainSnoozeMap = new Map(); // normalizedDomain -> expiresAtMs
 const sessionMutatedKeys = new Set(); // keys mutated locally since SW start
 
 // Badge debounce & deduplication state
@@ -258,6 +263,16 @@ function ensureSessionCache() {
               if (Number.isInteger(winId) && typeof val === 'number') {
                 activeTabByWindow.set(winId, val);
               }
+            } else if (key.startsWith('snooze_tab_')) {
+              const id = Number(key.slice(11));
+              if (Number.isInteger(id) && typeof val === 'number' && Number.isFinite(val)) {
+                sessionTabSnoozeMap.set(id, val);
+              }
+            } else if (key.startsWith('snooze_domain_')) {
+              const domain = normalizeDomain(key.slice(14));
+              if (domain && typeof val === 'number' && Number.isFinite(val)) {
+                sessionDomainSnoozeMap.set(domain, val);
+              }
             }
           }
         }
@@ -350,6 +365,20 @@ async function pruneOrphanedSessionKeys() {
       if (!validWindowIds.has(winId)) {
         activeTabByWindow.delete(winId);
         staleKeys.push(`active_win_${winId}`);
+      }
+    }
+
+    const now = Date.now();
+    for (const [tabId, expiresAt] of sessionTabSnoozeMap.entries()) {
+      if (!validTabIds.has(tabId) || expiresAt <= now) {
+        sessionTabSnoozeMap.delete(tabId);
+        staleKeys.push(`snooze_tab_${tabId}`);
+      }
+    }
+    for (const [domain, expiresAt] of sessionDomainSnoozeMap.entries()) {
+      if (expiresAt <= now) {
+        sessionDomainSnoozeMap.delete(domain);
+        staleKeys.push(`snooze_domain_${domain}`);
       }
     }
 
@@ -934,7 +963,12 @@ async function setupAlarm() {
     dirtyFormCache,
     compiledWhitelist,
     MIN_ALARM_DELAY_MS,
-    { pausedUntil, activeMediaMap: activeMediaCache }
+    {
+      pausedUntil,
+      activeMediaMap: activeMediaCache,
+      tabSnoozeMap: sessionTabSnoozeMap,
+      domainSnoozeMap: sessionDomainSnoozeMap
+    }
   );
   await scheduleAlarmDelay(delayMs);
 }
@@ -1049,8 +1083,19 @@ async function enforceActiveTabLimit() {
           const t = activeTabs[i];
           if (discardingTabIds.has(t.id)) continue;
           const isExempt = sessionExemptSet.has(t.id);
+          const snoozedUntil = getTabSnoozeUntil(t, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
           if (
-            !isTabEligible(t, settings, 0, now, true, isExempt, false, compiledWhitelist).eligible
+            !isTabEligible(
+              t,
+              settings,
+              0,
+              now,
+              true,
+              isExempt,
+              false,
+              compiledWhitelist,
+              snoozedUntil > now ? { snoozedUntil } : null
+            ).eligible
           ) {
             continue;
           }
@@ -1073,8 +1118,19 @@ async function enforceActiveTabLimit() {
           const t = activeTabs[i];
           if (discardingTabIds.has(t.id)) continue;
           const isExempt = sessionExemptSet.has(t.id);
+          const snoozedUntil = getTabSnoozeUntil(t, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
           if (
-            isTabEligible(t, settings, 0, now, true, isExempt, false, compiledWhitelist).eligible
+            isTabEligible(
+              t,
+              settings,
+              0,
+              now,
+              true,
+              isExempt,
+              false,
+              compiledWhitelist,
+              snoozedUntil > now ? { snoozedUntil } : null
+            ).eligible
           ) {
             candidates.push(t);
           }
@@ -1157,10 +1213,11 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   activeMediaCache.delete(tabId);
   sessionActivityMap.delete(tabId);
   sessionExemptSet.delete(tabId);
+  sessionTabSnoozeMap.delete(tabId);
   if (removeInfo && activeTabByWindow.get(removeInfo.windowId) === tabId) {
     activeTabByWindow.delete(removeInfo.windowId);
   }
-  queueSessionRemoval([`tab_${tabId}`, `exempt_tab_${tabId}`]);
+  queueSessionRemoval([`tab_${tabId}`, `exempt_tab_${tabId}`, `snooze_tab_${tabId}`]);
   scheduleBadgeUpdate();
 });
 
@@ -1173,18 +1230,24 @@ chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
     await ensureSessionCache();
     const oldTs = sessionActivityMap.get(removedTabId);
     const wasExempt = sessionExemptSet.has(removedTabId);
+    const oldSnooze = sessionTabSnoozeMap.get(removedTabId);
 
     sessionActivityMap.delete(removedTabId);
     sessionExemptSet.delete(removedTabId);
+    sessionTabSnoozeMap.delete(removedTabId);
 
     if (wasExempt) {
       sessionExemptSet.add(addedTabId);
       queueSessionWrite(`exempt_tab_${addedTabId}`, true);
     }
+    if (oldSnooze !== undefined) {
+      sessionTabSnoozeMap.set(addedTabId, oldSnooze);
+      queueSessionWrite(`snooze_tab_${addedTabId}`, oldSnooze);
+    }
     if (oldTs !== undefined) {
       setTabActivity(addedTabId, oldTs);
     }
-    queueSessionRemoval([`tab_${removedTabId}`, `exempt_tab_${removedTabId}`]);
+    queueSessionRemoval([`tab_${removedTabId}`, `exempt_tab_${removedTabId}`, `snooze_tab_${removedTabId}`]);
   } catch {
     // Ignore transient session storage errors
   }
@@ -1254,6 +1317,26 @@ chrome.storage.onChanged.addListener((changes, area) => {
         if (Number.isInteger(winId)) {
           if (typeof newValue === 'number') activeTabByWindow.set(winId, newValue);
           else activeTabByWindow.delete(winId);
+        }
+      } else if (key.startsWith('snooze_tab_')) {
+        const id = Number(key.slice(11));
+        if (Number.isInteger(id)) {
+          if (typeof newValue === 'number' && Number.isFinite(newValue)) {
+            sessionTabSnoozeMap.set(id, newValue);
+          } else {
+            sessionTabSnoozeMap.delete(id);
+          }
+          exemptChanged = true;
+        }
+      } else if (key.startsWith('snooze_domain_')) {
+        const domain = normalizeDomain(key.slice(14));
+        if (domain) {
+          if (typeof newValue === 'number' && Number.isFinite(newValue)) {
+            sessionDomainSnoozeMap.set(domain, newValue);
+          } else {
+            sessionDomainSnoozeMap.delete(domain);
+          }
+          exemptChanged = true;
         }
       }
     }
@@ -1377,6 +1460,7 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
       }
 
       const isExempt = sessionExemptSet.has(tab.id);
+      const snoozedUntil = getTabSnoozeUntil(tab, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
       const check = isTabEligible(
         tab,
         settings,
@@ -1385,7 +1469,8 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
         forceAll,
         isExempt,
         false,
-        compiledWhitelist
+        compiledWhitelist,
+        snoozedUntil > now ? { snoozedUntil } : null
       );
       if (check.eligible) {
         eligibleTabs.push(tab);
@@ -1418,7 +1503,12 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
       dirtyFormCache,
       compiledWhitelist,
       MIN_ALARM_DELAY_MS,
-      { pausedUntil, activeMediaMap: activeMediaCache }
+      {
+        pausedUntil,
+        activeMediaMap: activeMediaCache,
+        tabSnoozeMap: sessionTabSnoozeMap,
+        domainSnoozeMap: sessionDomainSnoozeMap
+      }
     );
     await scheduleAlarmDelay(nextDelayMs);
 
@@ -1533,6 +1623,70 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     suspendWindowTabs(message.windowId)
       .then(sendResponse)
       .catch((err) => sendResponse({ suspended: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'suspendLeftTabs' || message.action === 'suspendRightTabs') {
+    const validWindowId =
+      message.windowId === undefined ||
+      (Number.isInteger(message.windowId) && message.windowId >= 0);
+    if (!validWindowId) {
+      sendResponse({ suspended: 0, error: 'invalid_window_id' });
+      return false;
+    }
+    const direction = message.action === 'suspendLeftTabs' ? 'left' : 'right';
+    suspendDirectionalTabs(message.windowId, direction)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ suspended: 0, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'snoozeTab') {
+    if (!Number.isInteger(message.tabId) || message.tabId <= 0) {
+      sendResponse({ ok: false, error: 'invalid_tab_id' });
+      return false;
+    }
+    const rawMinutes = Number(message.minutes);
+    const minutes = Number.isFinite(rawMinutes)
+      ? Math.max(1, Math.min(MAX_SNOOZE_MINUTES, Math.round(rawMinutes)))
+      : 60;
+    snoozeTabForMinutes(message.tabId, minutes)
+      .then((expiresAt) => sendResponse({ ok: true, expiresAt }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'clearTabSnooze') {
+    if (!Number.isInteger(message.tabId) || message.tabId <= 0) {
+      sendResponse({ ok: false, error: 'invalid_tab_id' });
+      return false;
+    }
+    clearTabSnooze(message.tabId)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'snoozeDomain') {
+    if (typeof message.domain !== 'string' || !isValidDomain(message.domain)) {
+      sendResponse({ ok: false, error: 'invalid_domain' });
+      return false;
+    }
+    const domain = normalizeDomain(message.domain);
+    const rawMinutes = Number(message.minutes);
+    const minutes = Number.isFinite(rawMinutes)
+      ? Math.max(1, Math.min(MAX_SNOOZE_MINUTES, Math.round(rawMinutes)))
+      : 60;
+    snoozeDomainForMinutes(domain, minutes)
+      .then((expiresAt) => sendResponse({ ok: true, domain, expiresAt }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
+    return true;
+  }
+  if (message.action === 'clearDomainSnooze') {
+    if (typeof message.domain !== 'string' || !isValidDomain(message.domain)) {
+      sendResponse({ ok: false, error: 'invalid_domain' });
+      return false;
+    }
+    const domain = normalizeDomain(message.domain);
+    clearDomainSnooze(domain)
+      .then(() => sendResponse({ ok: true, domain }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message }));
     return true;
   }
   if (message.action === 'suspendGroupTabs') {
@@ -1668,7 +1822,20 @@ async function suspendOtherTabsInWindow(windowId, activeTabId) {
     const tab = tabs[i];
     if (tab.id === activeTabId) continue;
     const isExempt = sessionExemptSet.has(tab.id);
-    if (isTabEligible(tab, settings, now, now, true, isExempt, false, compiledWhitelist).eligible) {
+    const snoozedUntil = getTabSnoozeUntil(tab, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
+    if (
+      isTabEligible(
+        tab,
+        settings,
+        now,
+        now,
+        true,
+        isExempt,
+        false,
+        compiledWhitelist,
+        snoozedUntil > now ? { snoozedUntil } : null
+      ).eligible
+    ) {
       eligibleTabs.push(tab);
     }
   }
@@ -1679,6 +1846,91 @@ async function suspendOtherTabsInWindow(windowId, activeTabId) {
     await updateBadge(discardedCount);
   }
   return { suspended };
+}
+
+async function suspendDirectionalTabsInWindow(windowId, activeTab, direction) {
+  if (windowId === undefined || !activeTab || !Number.isInteger(activeTab.index)) {
+    return { suspended: 0 };
+  }
+  const [tabs, settings] = await Promise.all([
+    chrome.tabs.query({ windowId, discarded: false }),
+    getSettings(),
+    ensureSessionCache()
+  ]);
+  const now = Date.now();
+  const candidates = filterDirectionalTabs(tabs, activeTab.index, direction);
+
+  const eligibleTabs = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const tab = candidates[i];
+    if (tab.id === activeTab.id) continue;
+    const isExempt = sessionExemptSet.has(tab.id);
+    const snoozedUntil = getTabSnoozeUntil(tab, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
+    if (
+      isTabEligible(
+        tab,
+        settings,
+        now,
+        now,
+        true,
+        isExempt,
+        false,
+        compiledWhitelist,
+        snoozedUntil > now ? { snoozedUntil } : null
+      ).eligible
+    ) {
+      eligibleTabs.push(tab);
+    }
+  }
+
+  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, true, true, true);
+  if (suspended > 0) {
+    const discardedCount = await recordSuspensions(suspended, 'manual');
+    await updateBadge(discardedCount);
+  }
+  return { suspended };
+}
+
+async function suspendDirectionalTabs(windowId, direction) {
+  const query = windowId !== undefined
+    ? { windowId, active: true }
+    : { currentWindow: true, active: true };
+  const [activeTab] = await chrome.tabs.query(query);
+  const targetWindowId = windowId !== undefined ? windowId : activeTab?.windowId;
+  if (targetWindowId === undefined || !activeTab) return { suspended: 0 };
+  return suspendDirectionalTabsInWindow(targetWindowId, activeTab, direction);
+}
+
+async function snoozeTabForMinutes(tabId, minutes) {
+  const expiresAt = Date.now() + minutes * 60 * 1000;
+  sessionTabSnoozeMap.set(tabId, expiresAt);
+  sessionMutatedKeys.add(`snooze_tab_${tabId}`);
+  await chrome.storage.session.set({ [`snooze_tab_${tabId}`]: expiresAt });
+  scheduleAlarmRecompute();
+  return expiresAt;
+}
+
+async function clearTabSnooze(tabId) {
+  sessionTabSnoozeMap.delete(tabId);
+  sessionMutatedKeys.add(`snooze_tab_${tabId}`);
+  await chrome.storage.session.remove(`snooze_tab_${tabId}`);
+  scheduleAlarmRecompute();
+}
+
+async function snoozeDomainForMinutes(domain, minutes) {
+  const expiresAt = Date.now() + minutes * 60 * 1000;
+  sessionDomainSnoozeMap.set(domain, expiresAt);
+  sessionMutatedKeys.add(`snooze_domain_${domain}`);
+  await chrome.storage.session.set({ [`snooze_domain_${domain}`]: expiresAt });
+  scheduleAlarmRecompute();
+  return expiresAt;
+}
+
+async function clearDomainSnooze(domain) {
+  sessionDomainSnoozeMap.delete(domain);
+  sessionMutatedKeys.add(`snooze_domain_${domain}`);
+  await chrome.storage.session.remove(`snooze_domain_${domain}`);
+  scheduleAlarmRecompute();
 }
 
 async function suspendWindowTabs(windowId) {
@@ -1707,7 +1959,20 @@ async function suspendTabsInGroup(groupId) {
   for (let i = 0; i < tabs.length; i++) {
     const tab = tabs[i];
     const isExempt = sessionExemptSet.has(tab.id);
-    if (isTabEligible(tab, groupSettings, now, now, true, isExempt, false, compiledWhitelist).eligible) {
+    const snoozedUntil = getTabSnoozeUntil(tab, sessionTabSnoozeMap, sessionDomainSnoozeMap, now);
+    if (
+      isTabEligible(
+        tab,
+        groupSettings,
+        now,
+        now,
+        true,
+        isExempt,
+        false,
+        compiledWhitelist,
+        snoozedUntil > now ? { snoozedUntil } : null
+      ).eligible
+    ) {
       eligibleTabs.push(tab);
     }
   }
@@ -1870,6 +2135,20 @@ async function setupContextMenus() {
 
     chrome.contextMenus.create({
       parentId: 'ram-saver-root',
+      id: 'suspend-left-tabs',
+      title: msg('menuSuspendLeft', 'Suspend tabs to the left'),
+      contexts: ['page', 'action']
+    });
+
+    chrome.contextMenus.create({
+      parentId: 'ram-saver-root',
+      id: 'suspend-right-tabs',
+      title: msg('menuSuspendRight', 'Suspend tabs to the right'),
+      contexts: ['page', 'action']
+    });
+
+    chrome.contextMenus.create({
+      parentId: 'ram-saver-root',
       id: 'wake-window-tabs',
       title: msg('menuWakeWindowTabs', 'Wake suspended tabs in this window'),
       contexts: ['page', 'action']
@@ -1879,6 +2158,13 @@ async function setupContextMenus() {
       parentId: 'ram-saver-root',
       id: 'separator-1',
       type: 'separator',
+      contexts: ['page', 'action']
+    });
+
+    chrome.contextMenus.create({
+      parentId: 'ram-saver-root',
+      id: 'snooze-tab-1h',
+      title: msg('menuSnoozeTab1h', 'Snooze this tab for 1 hour'),
       contexts: ['page', 'action']
     });
 
@@ -1906,8 +2192,16 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await suspendSingleTab(targetTab);
   } else if (info.menuItemId === 'suspend-other-tabs') {
     await suspendOtherTabsInWindow(targetTab.windowId, targetTab.id);
+  } else if (info.menuItemId === 'suspend-left-tabs') {
+    await suspendDirectionalTabsInWindow(targetTab.windowId, targetTab, 'left');
+  } else if (info.menuItemId === 'suspend-right-tabs') {
+    await suspendDirectionalTabsInWindow(targetTab.windowId, targetTab, 'right');
   } else if (info.menuItemId === 'wake-window-tabs') {
     await wakeSuspendedTabsInWindow(targetTab.windowId);
+  } else if (info.menuItemId === 'snooze-tab-1h') {
+    if (targetTab.id && !isSystemUrl(targetTab.url)) {
+      await snoozeTabForMinutes(targetTab.id, 60);
+    }
   } else if (info.menuItemId === 'whitelist-domain') {
     await whitelistCurrentDomain(targetTab);
   } else if (info.menuItemId === 'open-side-panel') {
@@ -1932,5 +2226,9 @@ chrome.commands.onCommand.addListener(async (command) => {
     await suspendSingleTab(activeTab);
   } else if (command === 'suspend-other-tabs') {
     await suspendOtherTabsInWindow(activeTab.windowId, activeTab.id);
+  } else if (command === 'suspend-left-tabs') {
+    await suspendDirectionalTabsInWindow(activeTab.windowId, activeTab, 'left');
+  } else if (command === 'suspend-right-tabs') {
+    await suspendDirectionalTabsInWindow(activeTab.windowId, activeTab, 'right');
   }
 });

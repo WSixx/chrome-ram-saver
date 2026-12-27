@@ -69,6 +69,7 @@
   const RES_ACTIVE = Object.freeze({ eligible: false, reason: 'active' });
   const RES_ALREADY_DISCARDED = Object.freeze({ eligible: false, reason: 'already_discarded' });
   const RES_TAB_EXEMPT = Object.freeze({ eligible: false, reason: 'tab_exempt' });
+  const RES_SNOOZED = Object.freeze({ eligible: false, reason: 'snoozed' });
   const RES_PAUSED = Object.freeze({ eligible: false, reason: 'paused' });
   const RES_OFFLINE = Object.freeze({ eligible: false, reason: 'offline' });
   const RES_MEMORY_BELOW_THRESHOLD = Object.freeze({ eligible: false, reason: 'memory_below_threshold' });
@@ -1419,16 +1420,120 @@
   }
 
   /**
+   * Filters a list of tabs to those positioned strictly to the left or right
+   * of `activeTabIndex` in the tab strip.
+   * @param {Array<{ index?: number }>} tabs
+   * @param {number} activeTabIndex
+   * @param {'left'|'right'} direction
+   * @returns {Array}
+   */
+  function filterDirectionalTabs(tabs, activeTabIndex, direction) {
+    if (!Array.isArray(tabs) || !Number.isInteger(activeTabIndex)) return [];
+    if (direction !== 'left' && direction !== 'right') return [];
+    const result = [];
+    for (let i = 0; i < tabs.length; i++) {
+      const tab = tabs[i];
+      if (!tab || !Number.isInteger(tab.index)) continue;
+      if (direction === 'left' ? tab.index < activeTabIndex : tab.index > activeTabIndex) {
+        result.push(tab);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the snooze expiration timestamp (ms) matching `url`'s hostname or any
+   * parent domain in `domainSnoozeData` (Map or plain session object with `snooze_domain_` keys),
+   * or 0 if not currently snoozed.
+   * @param {string|null|undefined} url
+   * @param {Map<string, number>|Record<string, number>|null|undefined} domainSnoozeData
+   * @param {number} nowMs
+   * @returns {number}
+   */
+  function getDomainSnoozeUntil(url, domainSnoozeData, nowMs) {
+    if (!url || !domainSnoozeData) return 0;
+    const isMap = domainSnoozeData instanceof Map;
+    if (isMap && domainSnoozeData.size === 0) return 0;
+
+    const host = extractHostname(url);
+    if (!host) return 0;
+
+    let bestUntil = 0;
+    let candidate = host;
+    while (candidate) {
+      const raw = isMap
+        ? domainSnoozeData.get(candidate)
+        : domainSnoozeData[`snooze_domain_${candidate}`];
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw > nowMs && raw > bestUntil) {
+        bestUntil = raw;
+      }
+      const dot = candidate.indexOf('.');
+      if (dot === -1) break;
+      candidate = candidate.slice(dot + 1);
+    }
+    return bestUntil;
+  }
+
+  /**
+   * Returns the latest active snooze expiration timestamp (ms) for a tab
+   * (considering both per-tab and per-domain snoozes), or 0 if not snoozed.
+   * @param {{ id?: number, url?: string }|null|undefined} tab
+   * @param {Map<number, number>|Record<string, number>|null|undefined} tabSnoozeData
+   * @param {Map<string, number>|Record<string, number>|null|undefined} domainSnoozeData
+   * @param {number} nowMs
+   * @returns {number}
+   */
+  function getTabSnoozeUntil(tab, tabSnoozeData, domainSnoozeData, nowMs) {
+    if (!tab) return 0;
+    let tabUntil = 0;
+    if (tabSnoozeData && tab.id !== undefined) {
+      const isMap = tabSnoozeData instanceof Map;
+      if (!isMap || tabSnoozeData.size > 0) {
+        const raw = isMap
+          ? tabSnoozeData.get(tab.id)
+          : tabSnoozeData[`snooze_tab_${tab.id}`];
+        if (typeof raw === 'number' && Number.isFinite(raw) && raw > nowMs) {
+          tabUntil = raw;
+        }
+      }
+    }
+    const domainUntil = getDomainSnoozeUntil(tab.url, domainSnoozeData, nowMs);
+    return tabUntil > domainUntil ? tabUntil : domainUntil;
+  }
+
+  /**
+   * Returns true if a tab or its domain is currently snoozed.
+   * @param {object} tab
+   * @param {Map<number, number>|Record<string, number>|null|undefined} tabSnoozeData
+   * @param {Map<string, number>|Record<string, number>|null|undefined} domainSnoozeData
+   * @param {number} nowMs
+   * @returns {boolean}
+   */
+  function isTabSnoozed(tab, tabSnoozeData, domainSnoozeData, nowMs) {
+    return getTabSnoozeUntil(tab, tabSnoozeData, domainSnoozeData, nowMs) > nowMs;
+  }
+
+  /**
    * Returns the specific immunity reason for a tab, or null if not immune.
    * @param {object} tab
    * @param {object} settings
    * @param {boolean} [isExempt=false]
    * @param {{ domains: Map<string, string>, urlsByOrigin: Map<string, Array> }|null} [compiledWhitelist=null]
-   * @returns {'exempt'|'pinned'|'audible'|'protected'|'grouped'|'system'|'domain'|'url'|null}
+   * @param {number} [snoozedUntil=0]
+   * @param {number} [nowMs=0]
+   * @returns {'exempt'|'snoozed'|'pinned'|'audible'|'protected'|'grouped'|'system'|'domain'|'url'|null}
    */
-  function getTabImmunityReason(tab, settings, isExempt = false, compiledWhitelist = null) {
+  function getTabImmunityReason(
+    tab,
+    settings,
+    isExempt = false,
+    compiledWhitelist = null,
+    snoozedUntil = 0,
+    nowMs = 0
+  ) {
     if (!tab) return 'system';
     if (isExempt) return 'exempt';
+    if (typeof snoozedUntil === 'number' && snoozedUntil > nowMs) return 'snoozed';
     if (settings?.noSuspendPinned && tab.pinned) return 'pinned';
     if (settings?.noSuspendAudio && tab.audible) return 'audible';
     if (tab.autoDiscardable === false) return 'protected';
@@ -1510,6 +1615,9 @@
     if (tab.active) return RES_ACTIVE;
     if (tab.discarded) return RES_ALREADY_DISCARDED;
     if (isExempt) return RES_TAB_EXEMPT;
+    if (context && typeof context.snoozedUntil === 'number' && context.snoozedUntil > nowMs) {
+      return RES_SNOOZED;
+    }
     if (!forceAll && context && isPaused(context.pausedUntil, nowMs)) {
       return RES_PAUSED;
     }
@@ -1595,6 +1703,8 @@
     const rawThresholdMs = getEffectiveThresholdMs(settings);
     const maxDelayMs = Math.max(minDelayMs, rawThresholdMs);
     const activeMediaMap = extra?.activeMediaMap || null;
+    const tabSnoozeMap = extra?.tabSnoozeMap || null;
+    const domainSnoozeMap = extra?.domainSnoozeMap || null;
 
     let earliestDelayMs = maxDelayMs;
     const isActivityMap = activityData instanceof Map;
@@ -1610,9 +1720,13 @@
           : Boolean(exemptData && exemptData[`exempt_tab_${tab.id}`]);
         if (isTabImmune(tab, settings, isExempt, compiledWhitelist)) continue;
 
+        const snoozeUntil = (tabSnoozeMap || domainSnoozeMap)
+          ? getTabSnoozeUntil(tab, tabSnoozeMap, domainSnoozeMap, nowMs)
+          : 0;
         const dirtyUntil = dirtyFormMap ? dirtyFormMap.get(tab.id) : undefined;
         const mediaUntil = activeMediaMap ? activeMediaMap.get(tab.id) : undefined;
         const cooldownUntil = Math.max(
+          snoozeUntil > nowMs ? snoozeUntil : 0,
           dirtyUntil !== undefined && dirtyUntil > nowMs ? dirtyUntil : 0,
           mediaUntil !== undefined && mediaUntil > nowMs ? mediaUntil : 0
         );
@@ -1685,6 +1799,10 @@
     buildRecentDailySeries,
     canonicalizeTabUrl,
     findDuplicateTabs,
+    filterDirectionalTabs,
+    getDomainSnoozeUntil,
+    getTabSnoozeUntil,
+    isTabSnoozed,
     parseBatchDomains,
     parseBatchUrls,
     serializeSettingsBackup,
