@@ -34,7 +34,9 @@ const SUSPEND_CONCURRENCY = 5;
 const FAVICON_ACK_TIMEOUT_MS = 800;
 const SCRIPT_INJECTION_TIMEOUT_MS = 1500;
 const BADGE_DEBOUNCE_MS = 150;
+const SESSION_WRITE_DEBOUNCE_MS = 50;
 const SESSION_REMOVE_DEBOUNCE_MS = 50;
+const TAB_LIMIT_DEBOUNCE_MS = 30;
 const ALARM_RESCHEDULE_DEBOUNCE_MS = 400;
 const BADGE_BG_COLOR = '#2563EB';
 const BADGE_PAUSED_BG_COLOR = '#D97706';
@@ -55,9 +57,17 @@ let compiledWhitelist = null;
 let settingsLoadPromise = null;
 let settingsVersion = 0;
 
-// In-memory Snooze timestamp cache (chrome.storage.local -> pausedUntil)
+// In-memory Snooze timestamp & peak stats caches (chrome.storage.local)
 let cachedPausedUntil = null;
 let pauseLoadPromise = null;
+let cachedPeakSuspendedTabs = null;
+
+// In-memory mirror of chrome.storage.session (hydrated once per SW lifetime)
+let sessionHydrated = false;
+let sessionLoadPromise = null;
+const sessionActivityMap = new Map(); // tabId -> lastActiveMs
+const sessionExemptSet = new Set();   // tabId
+const sessionMutatedKeys = new Set(); // keys mutated locally since SW start
 
 // Badge debounce & deduplication state
 let badgeTimer = null;
@@ -66,6 +76,11 @@ let lastBadgeColor = null;
 
 // Alarm reschedule debounce (for bursty immunity changes)
 let alarmRescheduleTimer = null;
+
+// Coalesced activeTabLimit enforcement state
+let tabLimitTimer = null;
+let isEnforcingTabLimit = false;
+let pendingTabLimitRecheck = false;
 
 // Serialized lifetime counter write queue
 let statsWriteChain = Promise.resolve();
@@ -80,7 +95,9 @@ const activeMediaCache = new Map();
 const discardingTabIds = new Set();
 // Last active tab per window so inactivity starts when leaving a tab
 const activeTabByWindow = new Map();
-// Micro-batched session storage removals on tab-close bursts
+// Micro-batched session storage writes & removals on tab-open/close bursts
+const pendingSessionWrites = new Map();
+let sessionWriteTimer = null;
 const pendingSessionRemovals = new Set();
 let sessionRemovalTimer = null;
 
@@ -145,8 +162,73 @@ async function getSystemMemoryInfo() {
 }
 
 // ---------------------------------------------------------------------------
-// Micro-batched session storage cleanup & orphan garbage collection
+// In-memory session cache & micro-batched session persistence
 // ---------------------------------------------------------------------------
+function ensureSessionCache() {
+  if (sessionHydrated) return Promise.resolve();
+  if (!sessionLoadPromise) {
+    sessionLoadPromise = chrome.storage.session
+      .get(null)
+      .then((data) => {
+        if (data && typeof data === 'object') {
+          const keys = Object.keys(data);
+          for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            if (sessionMutatedKeys.has(key)) continue;
+            const val = data[key];
+            if (key.startsWith('tab_')) {
+              const id = Number(key.slice(4));
+              if (Number.isInteger(id) && typeof val === 'number') {
+                sessionActivityMap.set(id, val);
+              }
+            } else if (key.startsWith('exempt_tab_')) {
+              const id = Number(key.slice(11));
+              if (Number.isInteger(id) && val) {
+                sessionExemptSet.add(id);
+              }
+            } else if (key.startsWith('active_win_')) {
+              const winId = Number(key.slice(11));
+              if (Number.isInteger(winId) && typeof val === 'number') {
+                activeTabByWindow.set(winId, val);
+              }
+            }
+          }
+        }
+        sessionHydrated = true;
+        sessionLoadPromise = null;
+      })
+      .catch(() => {
+        sessionLoadPromise = null;
+      });
+  }
+  return sessionLoadPromise;
+}
+
+function flushSessionWrites() {
+  sessionWriteTimer = null;
+  if (pendingSessionWrites.size === 0) return;
+  const batch = {};
+  for (const [k, v] of pendingSessionWrites.entries()) {
+    batch[k] = v;
+  }
+  pendingSessionWrites.clear();
+  chrome.storage.session.set(batch).catch(() => {});
+}
+
+function queueSessionWrite(key, value) {
+  sessionMutatedKeys.add(key);
+  pendingSessionRemovals.delete(key);
+  pendingSessionWrites.set(key, value);
+  if (sessionWriteTimer === null) {
+    sessionWriteTimer = setTimeout(flushSessionWrites, SESSION_WRITE_DEBOUNCE_MS);
+  }
+}
+
+function setTabActivity(tabId, ts) {
+  sessionActivityMap.set(tabId, ts);
+  queueSessionWrite(`tab_${tabId}`, ts);
+}
+
 function flushSessionRemovals() {
   sessionRemovalTimer = null;
   if (pendingSessionRemovals.size === 0) return;
@@ -157,7 +239,10 @@ function flushSessionRemovals() {
 
 function queueSessionRemoval(keys) {
   for (let i = 0; i < keys.length; i++) {
-    pendingSessionRemovals.add(keys[i]);
+    const key = keys[i];
+    sessionMutatedKeys.add(key);
+    pendingSessionWrites.delete(key);
+    pendingSessionRemovals.add(key);
   }
   if (sessionRemovalTimer === null) {
     sessionRemovalTimer = setTimeout(flushSessionRemovals, SESSION_REMOVE_DEBOUNCE_MS);
@@ -166,10 +251,10 @@ function queueSessionRemoval(keys) {
 
 async function pruneOrphanedSessionKeys() {
   try {
-    const [allTabs, allWindows, sessionData] = await Promise.all([
+    const [allTabs, allWindows] = await Promise.all([
       chrome.tabs.query({}),
       chrome.windows.getAll({}),
-      chrome.storage.session.get(null)
+      ensureSessionCache()
     ]);
 
     const validTabIds = new Set();
@@ -182,16 +267,22 @@ async function pruneOrphanedSessionKeys() {
     }
 
     const staleKeys = [];
-    for (const key of Object.keys(sessionData)) {
-      if (key.startsWith('tab_')) {
-        const id = Number(key.slice(4));
-        if (!validTabIds.has(id)) staleKeys.push(key);
-      } else if (key.startsWith('exempt_tab_')) {
-        const id = Number(key.slice(11));
-        if (!validTabIds.has(id)) staleKeys.push(key);
-      } else if (key.startsWith('active_win_')) {
-        const id = Number(key.slice(11));
-        if (!validWindowIds.has(id)) staleKeys.push(key);
+    for (const tabId of sessionActivityMap.keys()) {
+      if (!validTabIds.has(tabId)) {
+        sessionActivityMap.delete(tabId);
+        staleKeys.push(`tab_${tabId}`);
+      }
+    }
+    for (const tabId of sessionExemptSet.values()) {
+      if (!validTabIds.has(tabId)) {
+        sessionExemptSet.delete(tabId);
+        staleKeys.push(`exempt_tab_${tabId}`);
+      }
+    }
+    for (const winId of activeTabByWindow.keys()) {
+      if (!validWindowIds.has(winId)) {
+        activeTabByWindow.delete(winId);
+        staleKeys.push(`active_win_${winId}`);
       }
     }
 
@@ -262,6 +353,7 @@ function executeScriptWithTimeout(details, timeoutMs = SCRIPT_INJECTION_TIMEOUT_
  * @param {boolean} [checkForms=false]
  * @param {boolean} [bypassCooldowns=false]
  * @param {boolean} [checkMedia=checkForms]
+ * @param {boolean} [skipVisualInjection=false]
  * @returns {Promise<{ discarded: boolean, dirtyForm: boolean, activeMedia: boolean }>}
  */
 async function prepareAndDiscardTab(
@@ -269,7 +361,8 @@ async function prepareAndDiscardTab(
   settings,
   checkForms = false,
   bypassCooldowns = false,
-  checkMedia = checkForms
+  checkMedia = checkForms,
+  skipVisualInjection = false
 ) {
   const tabId = tab?.id;
   if (!tabId || discardingTabIds.has(tabId)) {
@@ -297,10 +390,25 @@ async function prepareAndDiscardTab(
   const { icon16, icon32 } = getSuspendedIconUrls();
   const alreadyHasSuspendedIcon =
     tab.favIconUrl === icon16 || tab.favIconUrl === icon32;
+  const needsVisualUpdate =
+    !skipVisualInjection &&
+    (Boolean(settings.markSuspendedTitle) || !alreadyHasSuspendedIcon);
+  const needsInjection = shouldCheckForms || shouldCheckMedia || needsVisualUpdate;
   let faviconAcknowledged = null;
 
   try {
-    if (!alreadyHasSuspendedIcon) {
+    if (!needsInjection) {
+      try {
+        await chrome.tabs.discard(tabId);
+        dirtyFormCache.delete(tabId);
+        activeMediaCache.delete(tabId);
+        return { discarded: true, dirtyForm: false, activeMedia: false };
+      } catch {
+        return { discarded: false, dirtyForm: false, activeMedia: false };
+      }
+    }
+
+    if (!skipVisualInjection && !alreadyHasSuspendedIcon) {
       faviconAcknowledged = createFaviconAckWaiter(tabId);
     }
 
@@ -314,17 +422,48 @@ async function prepareAndDiscardTab(
         args: [
           shouldCheckForms,
           shouldCheckMedia,
-          Boolean(settings.markSuspendedTitle),
-          alreadyHasSuspendedIcon,
+          Boolean(!skipVisualInjection && settings.markSuspendedTitle),
+          Boolean(skipVisualInjection || alreadyHasSuspendedIcon),
           icon16,
           icon32
         ],
         func: (detectForms, detectMedia, markTitle, skipFavicon, iconUrl, icon32Url) => {
           if (detectForms) {
+            // Fast path: iterate C++-indexed document.forms collections first for early exit
+            const forms = document.forms;
+            for (let f = 0; f < forms.length; f++) {
+              const elements = forms[f].elements;
+              for (let e = 0; e < elements.length; e++) {
+                const el = elements[e];
+                if (el.disabled || el.readOnly) continue;
+                const tag = el.tagName;
+                if (tag === 'TEXTAREA') {
+                  if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
+                    return { aborted: true, reason: 'form', faviconChanged: false };
+                  }
+                } else if (tag === 'INPUT') {
+                  const t = el.type;
+                  if (
+                    t === 'hidden' || t === 'submit' || t === 'button' ||
+                    t === 'reset' || t === 'checkbox' || t === 'radio' ||
+                    t === 'password' || t === 'file'
+                  ) {
+                    continue;
+                  }
+                  if (el.value !== el.defaultValue && el.value && el.value.trim().length > 0) {
+                    return { aborted: true, reason: 'form', faviconChanged: false };
+                  }
+                }
+              }
+            }
+
+            // Standalone inputs/textareas outside <form> elements
             const inputs = document.querySelectorAll(
               'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="file"]):not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])'
             );
-            for (const input of inputs) {
+            for (let i = 0; i < inputs.length; i++) {
+              const input = inputs[i];
+              if (input.form) continue;
               if (
                 input.value !== input.defaultValue &&
                 input.value &&
@@ -334,7 +473,8 @@ async function prepareAndDiscardTab(
               }
             }
             const editables = document.querySelectorAll('[contenteditable="true"]');
-            for (const el of editables) {
+            for (let i = 0; i < editables.length; i++) {
+              const el = editables[i];
               // Fast path avoids synchronous layout/reflow via innerText on empty nodes
               if (
                 el.textContent &&
@@ -449,7 +589,8 @@ async function suspendTabsWithPool(
   settings,
   checkForms = false,
   bypassCooldowns = false,
-  checkMedia = checkForms
+  checkMedia = checkForms,
+  skipVisualInjection = false
 ) {
   if (!tabs.length) {
     return { suspended: 0, discardedIds: new Set() };
@@ -468,7 +609,8 @@ async function suspendTabsWithPool(
         settings,
         checkForms,
         bypassCooldowns,
-        checkMedia
+        checkMedia,
+        skipVisualInjection
       );
       if (result.discarded) {
         suspended++;
@@ -486,12 +628,13 @@ async function suspendTabsWithPool(
   return { suspended, discardedIds };
 }
 
-function recordSuspensions(count, source = 'auto') {
-  if (count <= 0) return Promise.resolve();
+function recordSuspensions(count, source = 'auto', knownDiscardedCount = null) {
+  if (count <= 0) return Promise.resolve(knownDiscardedCount);
+  let resolvedDiscardedCount = knownDiscardedCount;
   statsWriteChain = statsWriteChain
     .then(async () => {
       const today = getLocalDateKey();
-      const [stored, discardedTabs] = await Promise.all([
+      const [stored, queriedDiscarded] = await Promise.all([
         chrome.storage.local.get([
           'totalSuspended',
           'autoSuspendedTotal',
@@ -499,8 +642,15 @@ function recordSuspensions(count, source = 'auto') {
           'dailyStats',
           'peakSuspendedTabs'
         ]),
-        chrome.tabs.query({ discarded: true }).catch(() => [])
+        knownDiscardedCount === null
+          ? chrome.tabs.query({ discarded: true }).catch(() => [])
+          : Promise.resolve(null)
       ]);
+
+      const currentDiscarded = knownDiscardedCount !== null
+        ? knownDiscardedCount
+        : queriedDiscarded.length;
+      resolvedDiscardedCount = currentDiscarded;
 
       const totalSuspended = (stored.totalSuspended || 0) + count;
       const autoSuspendedTotal = (stored.autoSuspendedTotal || 0) + (source === 'auto' ? count : 0);
@@ -511,8 +661,9 @@ function recordSuspensions(count, source = 'auto') {
       const dailyStats = { date: today, count: prevDaily + count };
       const peakSuspendedTabs = Math.max(
         stored.peakSuspendedTabs || 0,
-        discardedTabs.length
+        currentDiscarded
       );
+      cachedPeakSuspendedTabs = peakSuspendedTabs;
 
       await chrome.storage.local.set({
         totalSuspended,
@@ -523,14 +674,19 @@ function recordSuspensions(count, source = 'auto') {
       });
     })
     .catch(() => {});
-  return statsWriteChain;
+  return statsWriteChain.then(() => resolvedDiscardedCount);
 }
 
 function updatePeakSuspendedTabs(currentDiscarded) {
   if (!currentDiscarded || currentDiscarded <= 0) return Promise.resolve();
+  if (cachedPeakSuspendedTabs !== null && currentDiscarded <= cachedPeakSuspendedTabs) {
+    return Promise.resolve();
+  }
   statsWriteChain = statsWriteChain
     .then(async () => {
       const { peakSuspendedTabs = 0 } = await chrome.storage.local.get('peakSuspendedTabs');
+      const nextPeak = Math.max(peakSuspendedTabs, currentDiscarded);
+      cachedPeakSuspendedTabs = nextPeak;
       if (currentDiscarded > peakSuspendedTabs) {
         await chrome.storage.local.set({ peakSuspendedTabs: currentDiscarded });
       }
@@ -557,7 +713,7 @@ function scheduleBadgeUpdate() {
   }, BADGE_DEBOUNCE_MS);
 }
 
-async function updateBadge() {
+async function updateBadge(knownDiscardedCount = null) {
   if (badgeTimer !== null) {
     clearTimeout(badgeTimer);
     badgeTimer = null;
@@ -577,9 +733,18 @@ async function updateBadge() {
     }
 
     const paused = isPaused(pausedUntil, Date.now());
-    const discardedTabs = await chrome.tabs.query({ discarded: true });
-    const count = discardedTabs.length;
-    if (count > 0) {
+    let count;
+    if (typeof knownDiscardedCount === 'number') {
+      count = knownDiscardedCount;
+    } else if (paused) {
+      // Avoid unnecessary chrome.tabs.query when badge displays pause glyph
+      count = 0;
+    } else {
+      const discardedTabs = await chrome.tabs.query({ discarded: true });
+      count = discardedTabs.length;
+    }
+
+    if (count > 0 && (cachedPeakSuspendedTabs === null || count > cachedPeakSuspendedTabs)) {
       updatePeakSuspendedTabs(count);
     }
 
@@ -658,18 +823,15 @@ async function setupAlarm() {
     return;
   }
 
-  const tabs = await chrome.tabs.query({ discarded: false });
-  const keys = [];
-  for (let i = 0; i < tabs.length; i++) {
-    const id = tabs[i].id;
-    keys.push(`tab_${id}`, `exempt_tab_${id}`);
-  }
-  const sessionData = keys.length > 0 ? await chrome.storage.session.get(keys) : {};
+  const [tabs] = await Promise.all([
+    chrome.tabs.query({ discarded: false }),
+    ensureSessionCache()
+  ]);
   const delayMs = computeNextCheckDelayMs(
     tabs,
     settings,
-    sessionData,
-    sessionData,
+    sessionActivityMap,
+    sessionExemptSet,
     now,
     dirtyFormCache,
     compiledWhitelist,
@@ -696,13 +858,19 @@ chrome.runtime.onInstalled.addListener(async () => {
   const tabs = await chrome.tabs.query({});
   const now = Date.now();
   const activityMap = {};
-  for (const tab of tabs) {
-    activityMap[`tab_${tab.id}`] = tab.active ? now : now - 60000;
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    const ts = tab.active ? now : now - 60000;
+    sessionActivityMap.set(tab.id, ts);
+    activityMap[`tab_${tab.id}`] = ts;
+    sessionMutatedKeys.add(`tab_${tab.id}`);
     if (tab.active && tab.windowId !== undefined) {
       activeTabByWindow.set(tab.windowId, tab.id);
       activityMap[`active_win_${tab.windowId}`] = tab.id;
+      sessionMutatedKeys.add(`active_win_${tab.windowId}`);
     }
   }
+  sessionHydrated = true;
   await chrome.storage.session.set(activityMap);
 
   await Promise.all([setupAlarm(), setupContextMenus(), updateBadge()]);
@@ -721,47 +889,133 @@ chrome.runtime.onStartup.addListener(async () => {
     return;
   }
 
-  // Discard all eligible non-active tabs on startup
+  // Fast-path discard on startup without injecting scripts into cold restored tabs
+  // (avoids spinning up V8 renderer processes only to discard them immediately)
   const tabs = await chrome.tabs.query({ discarded: false });
   const now = Date.now();
-  const eligibleTabs = tabs.filter((tab) =>
-    isTabEligible(tab, settings, now, now, true, false, false, compiledWhitelist).eligible
-  );
+  const eligibleTabs = [];
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    if (isTabEligible(tab, settings, now, now, true, false, false, compiledWhitelist).eligible) {
+      eligibleTabs.push(tab);
+    }
+  }
 
-  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, false, false, false);
-  await recordSuspensions(suspended, 'auto');
-  await Promise.all([setupAlarm(), updateBadge()]);
+  const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, false, false, false, true);
+  const discardedCount = await recordSuspensions(suspended, 'auto');
+  await Promise.all([setupAlarm(), updateBadge(discardedCount)]);
 });
 
 // ---------------------------------------------------------------------------
-// Tab Activity Tracking
+// Tab Activity Tracking & Coalesced Active Tab Limit Enforcement
 // ---------------------------------------------------------------------------
+function scheduleActiveTabLimitCheck() {
+  if (tabLimitTimer !== null) return;
+  tabLimitTimer = setTimeout(() => {
+    tabLimitTimer = null;
+    enforceActiveTabLimit().catch(() => {});
+  }, TAB_LIMIT_DEBOUNCE_MS);
+}
+
+async function enforceActiveTabLimit() {
+  if (isEnforcingTabLimit) {
+    pendingTabLimitRecheck = true;
+    return;
+  }
+  isEnforcingTabLimit = true;
+
+  try {
+    do {
+      pendingTabLimitRecheck = false;
+      const now = Date.now();
+      const [settings, pausedUntil] = await Promise.all([
+        getSettings(),
+        getPausedUntil(),
+        ensureSessionCache()
+      ]);
+
+      if (!settings.enabled || !settings.activeTabLimit || isPaused(pausedUntil, now)) return;
+      if (settings.noSuspendOffline && isNavigatorOffline()) return;
+
+      const activeTabs = await chrome.tabs.query({ discarded: false });
+      const excess = activeTabs.length - settings.activeTabLimitCount;
+      if (excess <= 0) return;
+
+      if (excess === 1) {
+        // O(N) linear min-scan for the single oldest eligible tab (avoids array alloc + sort)
+        let oldestTab = null;
+        let oldestTime = Infinity;
+        for (let i = 0; i < activeTabs.length; i++) {
+          const t = activeTabs[i];
+          if (discardingTabIds.has(t.id)) continue;
+          const isExempt = sessionExemptSet.has(t.id);
+          if (
+            !isTabEligible(t, settings, 0, now, true, isExempt, false, compiledWhitelist).eligible
+          ) {
+            continue;
+          }
+          const tTime = sessionActivityMap.get(t.id) ?? 0;
+          if (tTime < oldestTime) {
+            oldestTime = tTime;
+            oldestTab = t;
+          }
+        }
+        if (oldestTab) {
+          const { discarded } = await prepareAndDiscardTab(oldestTab, settings, true, false, true);
+          if (discarded) {
+            await recordSuspensions(1, 'auto');
+            scheduleBadgeUpdate();
+          }
+        }
+      } else {
+        const candidates = [];
+        for (let i = 0; i < activeTabs.length; i++) {
+          const t = activeTabs[i];
+          if (discardingTabIds.has(t.id)) continue;
+          const isExempt = sessionExemptSet.has(t.id);
+          if (
+            isTabEligible(t, settings, 0, now, true, isExempt, false, compiledWhitelist).eligible
+          ) {
+            candidates.push(t);
+          }
+        }
+        candidates.sort((a, b) => {
+          const aTime = sessionActivityMap.get(a.id) ?? 0;
+          const bTime = sessionActivityMap.get(b.id) ?? 0;
+          return aTime - bTime;
+        });
+
+        const batch = candidates.slice(0, excess);
+        const { suspended } = await suspendTabsWithPool(batch, settings, true, false, true);
+        if (suspended > 0) {
+          await recordSuspensions(suspended, 'auto');
+          scheduleBadgeUpdate();
+        }
+      }
+    } while (pendingTabLimitRecheck);
+  } finally {
+    isEnforcingTabLimit = false;
+  }
+}
+
 chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   const now = Date.now();
   dirtyFormCache.delete(tabId);
   activeMediaCache.delete(tabId);
 
   let prevTabId = activeTabByWindow.get(windowId);
-  if (prevTabId === undefined) {
-    try {
-      const stored = await chrome.storage.session.get(`active_win_${windowId}`);
-      prevTabId = stored[`active_win_${windowId}`];
-    } catch {
-      prevTabId = undefined;
-    }
+  if (prevTabId === undefined && !sessionHydrated) {
+    await ensureSessionCache();
+    prevTabId = activeTabByWindow.get(windowId);
   }
 
   activeTabByWindow.set(windowId, tabId);
-  const updates = {
-    [`tab_${tabId}`]: now,
-    [`active_win_${windowId}`]: tabId
-  };
+  setTabActivity(tabId, now);
+  queueSessionWrite(`active_win_${windowId}`, tabId);
   if (prevTabId !== undefined && prevTabId !== tabId) {
     // Mark when the previously active tab actually became inactive
-    updates[`tab_${prevTabId}`] = now;
+    setTabActivity(prevTabId, now);
   }
-
-  await chrome.storage.session.set(updates);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -771,7 +1025,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'complete') {
     dirtyFormCache.delete(tabId);
     activeMediaCache.delete(tabId);
-    chrome.storage.session.set({ [`tab_${tabId}`]: Date.now() }).catch(() => {});
+    setTabActivity(tabId, Date.now());
     scheduleBadgeUpdate();
   } else if (changeInfo.discarded !== undefined) {
     scheduleBadgeUpdate();
@@ -785,63 +1039,20 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-chrome.tabs.onCreated.addListener(async (tab) => {
-  const now = Date.now();
-  const sessionWrite = chrome.storage.session.set({ [`tab_${tab.id}`]: now });
-
-  const [settings, pausedUntil] = await Promise.all([
-    getSettings(),
-    getPausedUntil()
-  ]);
-  await sessionWrite;
-  if (!settings.enabled || !settings.activeTabLimit || isPaused(pausedUntil, now)) return;
-  if (settings.noSuspendOffline && isNavigatorOffline()) return;
-
-  const activeTabs = await chrome.tabs.query({ discarded: false });
-  if (activeTabs.length <= settings.activeTabLimitCount) return;
-
-  const keys = [];
-  for (let i = 0; i < activeTabs.length; i++) {
-    const id = activeTabs[i].id;
-    keys.push(`tab_${id}`, `exempt_tab_${id}`);
+chrome.tabs.onCreated.addListener((tab) => {
+  setTabActivity(tab.id, Date.now());
+  if (cachedSettings && (!cachedSettings.enabled || !cachedSettings.activeTabLimit)) {
+    return;
   }
-  const sessionData = await chrome.storage.session.get(keys);
-
-  const candidates = activeTabs
-    .filter((t) =>
-      t.id !== tab.id &&
-      !discardingTabIds.has(t.id) &&
-      isTabEligible(
-        t,
-        settings,
-        0,
-        now,
-        true,
-        Boolean(sessionData[`exempt_tab_${t.id}`]),
-        false,
-        compiledWhitelist
-      ).eligible
-    )
-    .sort((a, b) => {
-      const aTime = sessionData[`tab_${a.id}`] ?? 0;
-      const bTime = sessionData[`tab_${b.id}`] ?? 0;
-      return aTime - bTime; // oldest first
-    });
-
-  for (const candidate of candidates) {
-    const { discarded } = await prepareAndDiscardTab(candidate, settings, true, false, true);
-    if (discarded) {
-      await recordSuspensions(1, 'auto');
-      scheduleBadgeUpdate();
-      break;
-    }
-  }
+  scheduleActiveTabLimitCheck();
 });
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   resolveFaviconAck(tabId, false);
   dirtyFormCache.delete(tabId);
   activeMediaCache.delete(tabId);
+  sessionActivityMap.delete(tabId);
+  sessionExemptSet.delete(tabId);
   if (removeInfo && activeTabByWindow.get(removeInfo.windowId) === tabId) {
     activeTabByWindow.delete(removeInfo.windowId);
   }
@@ -855,20 +1066,21 @@ chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
   activeMediaCache.delete(removedTabId);
 
   try {
-    const oldTabKey = `tab_${removedTabId}`;
-    const oldExemptKey = `exempt_tab_${removedTabId}`;
-    const data = await chrome.storage.session.get([oldTabKey, oldExemptKey]);
-    const toSet = {};
-    if (data[oldExemptKey]) {
-      toSet[`exempt_tab_${addedTabId}`] = true;
+    await ensureSessionCache();
+    const oldTs = sessionActivityMap.get(removedTabId);
+    const wasExempt = sessionExemptSet.has(removedTabId);
+
+    sessionActivityMap.delete(removedTabId);
+    sessionExemptSet.delete(removedTabId);
+
+    if (wasExempt) {
+      sessionExemptSet.add(addedTabId);
+      queueSessionWrite(`exempt_tab_${addedTabId}`, true);
     }
-    if (data[oldTabKey] !== undefined) {
-      toSet[`tab_${addedTabId}`] = data[oldTabKey];
+    if (oldTs !== undefined) {
+      setTabActivity(addedTabId, oldTs);
     }
-    if (Object.keys(toSet).length > 0) {
-      await chrome.storage.session.set(toSet);
-    }
-    queueSessionRemoval([oldTabKey, oldExemptKey]);
+    queueSessionRemoval([`tab_${removedTabId}`, `exempt_tab_${removedTabId}`]);
   } catch {
     // Ignore transient session storage errors
   }
@@ -876,7 +1088,7 @@ chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
   for (const [winId, activeId] of activeTabByWindow.entries()) {
     if (activeId === removedTabId) {
       activeTabByWindow.set(winId, addedTabId);
-      chrome.storage.session.set({ [`active_win_${winId}`]: addedTabId }).catch(() => {});
+      queueSessionWrite(`active_win_${winId}`, addedTabId);
       break;
     }
   }
@@ -917,7 +1129,39 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 // Storage change listener (sync cache, local pause state, alarm, badge, menus)
 // ---------------------------------------------------------------------------
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session') {
+    let exemptChanged = false;
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (key.startsWith('exempt_tab_')) {
+        const id = Number(key.slice(11));
+        if (Number.isInteger(id)) {
+          if (newValue) sessionExemptSet.add(id);
+          else sessionExemptSet.delete(id);
+          exemptChanged = true;
+        }
+      } else if (key.startsWith('tab_')) {
+        const id = Number(key.slice(4));
+        if (Number.isInteger(id)) {
+          if (typeof newValue === 'number') sessionActivityMap.set(id, newValue);
+          else sessionActivityMap.delete(id);
+        }
+      } else if (key.startsWith('active_win_')) {
+        const winId = Number(key.slice(11));
+        if (Number.isInteger(winId)) {
+          if (typeof newValue === 'number') activeTabByWindow.set(winId, newValue);
+          else activeTabByWindow.delete(winId);
+        }
+      }
+    }
+    if (exemptChanged) scheduleAlarmRecompute();
+    return;
+  }
+
   if (area === 'local') {
+    if (changes.peakSuspendedTabs) {
+      const peakVal = changes.peakSuspendedTabs.newValue;
+      cachedPeakSuspendedTabs = typeof peakVal === 'number' ? peakVal : 0;
+    }
     if (changes.pausedUntil) {
       const val = changes.pausedUntil.newValue;
       cachedPausedUntil = typeof val === 'number' && Number.isFinite(val) ? val : 0;
@@ -1011,29 +1255,23 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
 
     pruneExpiredCooldowns(now);
 
-    const tabs = await chrome.tabs.query({ discarded: false });
-    const keys = [];
-    for (let i = 0; i < tabs.length; i++) {
-      const id = tabs[i].id;
-      keys.push(`tab_${id}`, `exempt_tab_${id}`);
-    }
-    const sessionData = keys.length > 0 ? await chrome.storage.session.get(keys) : {};
+    const [tabs] = await Promise.all([
+      chrome.tabs.query({ discarded: false }),
+      ensureSessionCache()
+    ]);
 
-    const missingActivity = {};
     const eligibleTabs = [];
 
     for (let i = 0; i < tabs.length; i++) {
       const tab = tabs[i];
-      const tabKey = `tab_${tab.id}`;
-      let lastActive = sessionData[tabKey];
+      let lastActive = sessionActivityMap.get(tab.id);
       if (lastActive === undefined) {
         // Give newly tracked tabs (e.g. after SW/extension reload) a grace period
         lastActive = now;
-        sessionData[tabKey] = now;
-        missingActivity[tabKey] = now;
+        setTabActivity(tab.id, now);
       }
 
-      const isExempt = Boolean(sessionData[`exempt_tab_${tab.id}`]);
+      const isExempt = sessionExemptSet.has(tab.id);
       const check = isTabEligible(
         tab,
         settings,
@@ -1049,10 +1287,6 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
       }
     }
 
-    if (Object.keys(missingActivity).length > 0) {
-      await chrome.storage.session.set(missingActivity);
-    }
-
     const { suspended, discardedIds } = await suspendTabsWithPool(
       eligibleTabs,
       settings,
@@ -1062,8 +1296,8 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
     );
 
     if (suspended > 0) {
-      await recordSuspensions(suspended, source);
-      await updateBadge();
+      const discardedCount = await recordSuspensions(suspended, source);
+      await updateBadge(discardedCount);
     }
 
     // Schedule next adaptive check excluding tabs we just discarded
@@ -1073,8 +1307,8 @@ async function suspendInactiveTabs(forceAll = false, source = forceAll ? 'manual
     const nextDelayMs = computeNextCheckDelayMs(
       remainingTabs,
       settings,
-      sessionData,
-      sessionData,
+      sessionActivityMap,
+      sessionExemptSet,
       Date.now(),
       dirtyFormCache,
       compiledWhitelist,
@@ -1263,30 +1497,33 @@ async function suspendSingleTab(tab) {
   const settings = await getSettings();
   const { discarded } = await prepareAndDiscardTab(tab, settings, false, true, false);
   if (discarded) {
-    await recordSuspensions(1, 'manual');
-    await updateBadge();
+    const discardedCount = await recordSuspensions(1, 'manual');
+    await updateBadge(discardedCount);
   }
 }
 
 async function suspendOtherTabsInWindow(windowId, activeTabId) {
   const [tabs, settings] = await Promise.all([
     chrome.tabs.query({ windowId, discarded: false }),
-    getSettings()
+    getSettings(),
+    ensureSessionCache()
   ]);
-  const exemptKeys = tabs.map((t) => `exempt_tab_${t.id}`);
-  const exemptData = exemptKeys.length > 0 ? await chrome.storage.session.get(exemptKeys) : {};
   const now = Date.now();
 
-  const eligibleTabs = tabs.filter((tab) => {
-    if (tab.id === activeTabId) return false;
-    const isExempt = Boolean(exemptData[`exempt_tab_${tab.id}`]);
-    return isTabEligible(tab, settings, now, now, true, isExempt, false, compiledWhitelist).eligible;
-  });
+  const eligibleTabs = [];
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    if (tab.id === activeTabId) continue;
+    const isExempt = sessionExemptSet.has(tab.id);
+    if (isTabEligible(tab, settings, now, now, true, isExempt, false, compiledWhitelist).eligible) {
+      eligibleTabs.push(tab);
+    }
+  }
 
   const { suspended } = await suspendTabsWithPool(eligibleTabs, settings, true, true, true);
   if (suspended > 0) {
-    await recordSuspensions(suspended, 'manual');
-    await updateBadge();
+    const discardedCount = await recordSuspensions(suspended, 'manual');
+    await updateBadge(discardedCount);
   }
 }
 

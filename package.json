@@ -9,9 +9,11 @@
   "scripts": {
     "test": "jest",
     "test:unit": "jest tests/unit --verbose",
+    "test:perf": "jest tests/unit/performance.test.js --verbose",
     "test:e2e": "playwright test",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
+    "bench": "node scripts/benchmark.js",
     "lint": "eslint ."
   },
   "devDependencies": {

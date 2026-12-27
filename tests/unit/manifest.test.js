@@ -42,12 +42,18 @@ describe('manifest.json — basic structure', () => {
 // Required permissions
 // ---------------------------------------------------------------------------
 describe('manifest.json — required permissions', () => {
-  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus', 'system.memory'])(
+  test.each(['tabs', 'storage', 'alarms', 'scripting', 'tabGroups', 'contextMenus', 'system.memory', 'favicon'])(
     'has %s permission',
     (perm) => {
       expect(manifest.permissions).toContain(perm);
     }
   );
+
+  test('extension CSP enforces 100% local images (no external https: in img-src)', () => {
+    const csp = manifest.content_security_policy?.extension_pages || '';
+    expect(csp).toContain("img-src 'self' data:");
+    expect(csp).not.toMatch(/img-src[^;]*https:/);
+  });
 
   test('does NOT declare invalid MV3 "windows" permission', () => {
     expect(manifest.permissions).not.toContain('windows');

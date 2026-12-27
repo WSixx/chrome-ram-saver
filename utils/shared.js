@@ -832,13 +832,17 @@
     const activeMediaMap = extra?.activeMediaMap || null;
 
     let earliestDelayMs = maxDelayMs;
+    const isActivityMap = activityData instanceof Map;
+    const isExemptSet = exemptData instanceof Set;
 
     if (Array.isArray(tabs)) {
       for (let i = 0; i < tabs.length; i++) {
         const tab = tabs[i];
         if (!tab || tab.active || tab.discarded) continue;
 
-        const isExempt = Boolean(exemptData && exemptData[`exempt_tab_${tab.id}`]);
+        const isExempt = isExemptSet
+          ? exemptData.has(tab.id)
+          : Boolean(exemptData && exemptData[`exempt_tab_${tab.id}`]);
         if (isTabImmune(tab, settings, isExempt, compiledWhitelist)) continue;
 
         const dirtyUntil = dirtyFormMap ? dirtyFormMap.get(tab.id) : undefined;
@@ -855,7 +859,9 @@
           continue;
         }
 
-        const lastActive = activityData ? activityData[`tab_${tab.id}`] : undefined;
+        const lastActive = isActivityMap
+          ? activityData.get(tab.id)
+          : (activityData ? activityData[`tab_${tab.id}`] : undefined);
         const remainingMs = lastActive === undefined
           ? rawThresholdMs
           : (lastActive + rawThresholdMs) - nowMs;
