@@ -521,9 +521,120 @@ async function runAll() {
   return { shared: sharedMetrics, serviceWorker: swMetrics, i18n: i18nMetrics };
 }
 
+function computeMedian(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function aggregateBenchmarkRuns(runs) {
+  if (!Array.isArray(runs) || runs.length === 0) {
+    throw new Error('At least one benchmark run is required');
+  }
+  if (runs.length === 1) return runs[0];
+
+  const first = runs[0];
+  const sharedAgg = {};
+  for (const key of Object.keys(first.shared)) {
+    const sample = first.shared[key];
+    sharedAgg[key] = {
+      name: sample.name,
+      iterations: sample.iterations,
+      elapsedMs: Number(computeMedian(runs.map((r) => r.shared[key].elapsedMs)).toFixed(2)),
+      opsPerSec: Math.round(computeMedian(runs.map((r) => r.shared[key].opsPerSec))),
+      sink: sample.sink,
+    };
+  }
+
+  const swAgg = {};
+  for (const scenario of Object.keys(first.serviceWorker)) {
+    const sample = first.serviceWorker[scenario];
+    const agg = {};
+    for (const field of Object.keys(sample)) {
+      const vals = runs.map((r) => r.serviceWorker[scenario][field]);
+      agg[field] = field === 'elapsedMs'
+        ? Number(computeMedian(vals).toFixed(2))
+        : Math.round(computeMedian(vals));
+    }
+    swAgg[scenario] = agg;
+  }
+
+  const i18nAgg = {
+    iterations: first.i18n.iterations,
+    elapsedMs: Number(computeMedian(runs.map((r) => r.i18n.elapsedMs)).toFixed(2)),
+    fetchCalls: Math.round(computeMedian(runs.map((r) => r.i18n.fetchCalls))),
+  };
+
+  return { shared: sharedAgg, serviceWorker: swAgg, i18n: i18nAgg };
+}
+
+async function runMedian(rounds = 3) {
+  const safeRounds = Math.max(1, Math.min(15, Math.round(Number(rounds) || 1)));
+  const runs = [];
+  for (let i = 0; i < safeRounds; i++) {
+    runs.push(await runAll());
+  }
+  return aggregateBenchmarkRuns(runs);
+}
+
+function buildBaselineSnapshot(metrics, { tag, commit, rounds = 1 } = {}) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  const version = pkg.version || '0.0.0';
+  const resolvedTag = tag || `v${version}`;
+  return {
+    schemaVersion: 1,
+    version,
+    tag: resolvedTag,
+    commit: commit || process.env.GITHUB_SHA || '',
+    nodeVersion: process.version,
+    platform: `${process.platform}-${process.arch}`,
+    rounds,
+    capturedAt: new Date().toISOString(),
+    metrics,
+  };
+}
+
+function parseCliArgs(argv) {
+  const args = { json: false, rounds: null, savePath: null, tag: null };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--json') {
+      args.json = true;
+    } else if (token === '--rounds' && argv[i + 1]) {
+      args.rounds = Math.max(1, Math.min(15, parseInt(argv[++i], 10) || 1));
+    } else if (token === '--save' && argv[i + 1]) {
+      args.savePath = argv[++i];
+    } else if (token === '--tag' && argv[i + 1]) {
+      args.tag = argv[++i];
+    }
+  }
+  if (args.rounds === null) {
+    args.rounds = args.savePath ? 3 : 1;
+  }
+  return args;
+}
+
 if (require.main === module) {
-  runAll().then((results) => {
-    if (process.argv.includes('--json')) {
+  const cli = parseCliArgs(process.argv.slice(2));
+  runMedian(cli.rounds).then((results) => {
+    if (cli.savePath) {
+      const snapshot = buildBaselineSnapshot(results, {
+        tag: cli.tag,
+        rounds: cli.rounds,
+      });
+      const absPath = path.resolve(process.cwd(), cli.savePath);
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+      if (cli.json) {
+        console.log(JSON.stringify(snapshot, null, 2));
+      } else {
+        console.log(`Saved benchmark baseline (${snapshot.tag}, ${cli.rounds} rounds) to ${cli.savePath}`);
+      }
+      return;
+    }
+
+    if (cli.json) {
       console.log(JSON.stringify(results, null, 2));
       return;
     }
@@ -540,4 +651,12 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runAll, runSharedBenchmarks, runServiceWorkerBenchmarks, runI18nBenchmark };
+module.exports = {
+  runAll,
+  runMedian,
+  runSharedBenchmarks,
+  runServiceWorkerBenchmarks,
+  runI18nBenchmark,
+  aggregateBenchmarkRuns,
+  buildBaselineSnapshot,
+};
