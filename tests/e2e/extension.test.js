@@ -182,9 +182,18 @@ test.describe('Popup', () => {
     await select.selectOption('30');
   });
 
-  test('Suspend All and This Window buttons are visible', async () => {
+  test('Suspend All, This Window, and Left/Right directional buttons are visible', async () => {
     await expect(popup.locator('#btn-suspend-all')).toBeVisible();
     await expect(popup.locator('#btn-suspend-window')).toBeVisible();
+    await expect(popup.locator('#btn-suspend-left')).toBeVisible();
+    await expect(popup.locator('#btn-suspend-right')).toBeVisible();
+  });
+
+  test('per-tab/domain snooze selector is attached in current-tab row', async () => {
+    const snooze = popup.locator('#tab-snooze-select');
+    await expect(snooze).toBeAttached();
+    await expect(snooze.locator('option[value="tab:60"]')).toHaveCount(1);
+    await expect(snooze.locator('option[value="domain:60"]')).toHaveCount(1);
   });
 
   test('Suspend All button is enabled when toggle is ON', async () => {
@@ -351,6 +360,11 @@ test.describe('Options Page', () => {
 
   test('suspendOnMinimize toggle is present', async () => {
     await expect(options.locator('#opt-suspend-minimize')).toBeVisible();
+  });
+
+  test('directional keyboard shortcuts are displayed in General section', async () => {
+    await expect(options.locator('#shortcut-suspend-left')).toBeVisible();
+    await expect(options.locator('#shortcut-suspend-right')).toBeVisible();
   });
 
   test('theme selector switches data-theme immediately and persists', async () => {

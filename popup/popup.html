@@ -109,27 +109,51 @@
       </select>
     </div>
 
-    <!-- Current tab quick whitelist row -->
+    <!-- Current tab quick whitelist & snooze row -->
     <div class="current-tab-row" id="current-tab-row">
-      <span class="current-tab-domain" id="current-tab-domain"></span>
-      <div class="wl-btn-group">
+      <div class="current-tab-main">
+        <span class="current-tab-domain" id="current-tab-domain"></span>
+        <div class="wl-btn-group">
+          <button
+            type="button"
+            class="btn-wl"
+            id="btn-wl-domain"
+            data-i18n-title="wlDomainTitle"
+          ></button>
+          <button
+            type="button"
+            class="btn-wl"
+            id="btn-wl-url"
+            data-i18n-title="wlUrlTitle"
+          ></button>
+          <button
+            type="button"
+            class="btn-wl"
+            id="btn-wl-tab"
+            data-i18n-title="wlTabTitle"
+          ></button>
+        </div>
+      </div>
+      <div class="current-tab-snooze">
+        <select
+          id="tab-snooze-select"
+          class="tab-snooze-select"
+          data-i18n-title="tabSnoozeTitle"
+          data-i18n-aria-label="tabSnoozeTitle"
+        >
+          <option value="" data-i18n="tabSnoozePlaceholder">⏰ Snooze tab / site…</option>
+          <option value="tab:30" data-i18n="snoozeTab30">Tab: 30 min</option>
+          <option value="tab:60" data-i18n="snoozeTab60">Tab: 1 hour</option>
+          <option value="tab:120" data-i18n="snoozeTab120">Tab: 2 hours</option>
+          <option value="domain:30" data-i18n="snoozeDomain30">Site: 30 min</option>
+          <option value="domain:60" data-i18n="snoozeDomain60">Site: 1 hour</option>
+          <option value="domain:120" data-i18n="snoozeDomain120">Site: 2 hours</option>
+        </select>
         <button
           type="button"
-          class="btn-wl"
-          id="btn-wl-domain"
-          data-i18n-title="wlDomainTitle"
-        ></button>
-        <button
-          type="button"
-          class="btn-wl"
-          id="btn-wl-url"
-          data-i18n-title="wlUrlTitle"
-        ></button>
-        <button
-          type="button"
-          class="btn-wl"
-          id="btn-wl-tab"
-          data-i18n-title="wlTabTitle"
+          class="btn-clear-snooze hidden"
+          id="btn-clear-tab-snooze"
+          data-i18n-title="clearTabSnoozeTitle"
         ></button>
       </div>
     </div>
@@ -148,6 +172,16 @@
         <button type="button" class="btn-settings" id="btn-settings">
           <span>⚙️</span>
           <span data-i18n="openSettings">Settings</span>
+        </button>
+      </div>
+      <div class="actions-directional-row">
+        <button type="button" class="btn-settings btn-directional" id="btn-suspend-left" data-i18n-title="suspendLeftTitle">
+          <span>←</span>
+          <span data-i18n="suspendLeftBtn">Left tabs</span>
+        </button>
+        <button type="button" class="btn-settings btn-directional" id="btn-suspend-right" data-i18n-title="suspendRightTitle">
+          <span data-i18n="suspendRightBtn">Right tabs</span>
+          <span>→</span>
         </button>
       </div>
     </div>

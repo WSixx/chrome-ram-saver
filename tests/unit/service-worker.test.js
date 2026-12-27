@@ -240,6 +240,7 @@ function loadServiceWorker({
       onStorageChanged,
       onPermissionsAdded,
       onPermissionsRemoved,
+      onCommand,
     },
     setHostPermission: (val) => {
       hostPermissionGranted = Boolean(val);
@@ -713,5 +714,64 @@ describe('background/service-worker.js', () => {
       )
     );
     expect(sw.chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 42 });
+  });
+
+  test('suspends tabs strictly to the left or right via messages, context menus, and keyboard shortcuts', async () => {
+    const sw = loadServiceWorker({
+      tabs: [
+        { id: 1, windowId: 1, index: 0, active: false, discarded: false, url: 'https://left-1.example.com' },
+        { id: 2, windowId: 1, index: 1, active: false, discarded: false, url: 'https://left-2.example.com' },
+        { id: 3, windowId: 1, index: 2, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 4, windowId: 1, index: 3, active: false, discarded: false, url: 'https://right-1.example.com' },
+        { id: 5, windowId: 1, index: 4, active: false, discarded: false, url: 'https://right-2.example.com' },
+      ],
+    });
+
+    const leftResp = await sw.sendMessage({ action: 'suspendLeftTabs', windowId: 1 });
+    expect(leftResp).toEqual({ suspended: 2 });
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(1);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(3);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(4);
+
+    // Keyboard shortcut suspend-right-tabs discards tabs 4 and 5
+    await Promise.all(sw.events.onCommand.emit('suspend-right-tabs'));
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(4);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(5);
+  });
+
+  test('protects snoozed tabs and domains until snooze is cleared or expires', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { thresholdMinutes: 30 },
+      session: { tab_2: oldTime, tab_3: oldTime, tab_4: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, index: 0, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, index: 1, active: false, discarded: false, url: 'https://tab-snoozed.example.com' },
+        { id: 3, windowId: 1, index: 2, active: false, discarded: false, url: 'https://docs.github.com/en' },
+        { id: 4, windowId: 1, index: 3, active: false, discarded: false, url: 'https://normal.example.com' },
+      ],
+    });
+
+    const tabRes = await sw.sendMessage({ action: 'snoozeTab', tabId: 2, minutes: 60 });
+    expect(tabRes.ok).toBe(true);
+    expect(tabRes.expiresAt).toBeGreaterThan(Date.now());
+
+    const domRes = await sw.sendMessage({ action: 'snoozeDomain', domain: 'github.com', minutes: 60 });
+    expect(domRes.ok).toBe(true);
+    expect(domRes.domain).toBe('github.com');
+
+    // Alarm suspends only tab 4; tabs 2 (tab-snoozed) and 3 (domain-snoozed) remain protected
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(4);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(2);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(3);
+
+    // Clearing snoozes makes tabs 2 and 3 eligible again
+    await sw.sendMessage({ action: 'clearTabSnooze', tabId: 2 });
+    await sw.sendMessage({ action: 'clearDomainSnooze', domain: 'github.com' });
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(3);
   });
 });

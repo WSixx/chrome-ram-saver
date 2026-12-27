@@ -33,6 +33,20 @@
         "mac": "Alt+Shift+O"
       },
       "description": "__MSG_cmdSuspendOthers__"
+    },
+    "suspend-left-tabs": {
+      "suggested_key": {
+        "default": "Alt+Shift+Left",
+        "mac": "Alt+Shift+Left"
+      },
+      "description": "__MSG_cmdSuspendLeft__"
+    },
+    "suspend-right-tabs": {
+      "suggested_key": {
+        "default": "Alt+Shift+Right",
+        "mac": "Alt+Shift+Right"
+      },
+      "description": "__MSG_cmdSuspendRight__"
     }
   },
   "background": {

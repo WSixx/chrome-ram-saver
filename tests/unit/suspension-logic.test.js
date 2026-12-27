@@ -12,6 +12,10 @@ const {
   isMemoryAboveThreshold,
   getTabImmunityReason,
   getTabRemainingMs,
+  filterDirectionalTabs,
+  getDomainSnoozeUntil,
+  getTabSnoozeUntil,
+  isTabSnoozed,
   getLocalDateKey,
   updateDailyHistory,
   buildRecentDailySeries,
@@ -678,5 +682,70 @@ describe('getTabImmunityReason(), getTabRemainingMs() & getLocalDateKey()', () =
     expect(series[0]).toEqual({ dateKey: '2026-01-04', count: 0, isToday: false });
     expect(series[4]).toEqual({ dateKey: '2026-01-08', count: 5, isToday: false });
     expect(series[6]).toEqual({ dateKey: '2026-01-10', count: 3, isToday: true });
+  });
+});
+
+describe('Directional filtering & per-tab/per-domain Snooze helpers', () => {
+  test('filterDirectionalTabs() selects tabs strictly to the left or right of active index', () => {
+    const tabs = [
+      makeTab({ id: 1, index: 0 }),
+      makeTab({ id: 2, index: 1 }),
+      makeTab({ id: 3, index: 2, active: true }),
+      makeTab({ id: 4, index: 3 }),
+      makeTab({ id: 5, index: 4 }),
+    ];
+
+    expect(filterDirectionalTabs(tabs, 2, 'left').map((t) => t.id)).toEqual([1, 2]);
+    expect(filterDirectionalTabs(tabs, 2, 'right').map((t) => t.id)).toEqual([4, 5]);
+    expect(filterDirectionalTabs(tabs, 0, 'left')).toEqual([]);
+    expect(filterDirectionalTabs(tabs, 4, 'right')).toEqual([]);
+    expect(filterDirectionalTabs(tabs, 2, 'invalid')).toEqual([]);
+  });
+
+  test('getDomainSnoozeUntil() matches exact and parent domains in Maps and plain session objects', () => {
+    const future = NOW + MINS(45);
+    const expired = NOW - 1000;
+    const map = new Map([
+      ['github.com', future],
+      ['expired.org', expired],
+    ]);
+    expect(getDomainSnoozeUntil('https://docs.github.com/en', map, NOW)).toBe(future);
+    expect(getDomainSnoozeUntil('https://github.com/repo', map, NOW)).toBe(future);
+    expect(getDomainSnoozeUntil('https://expired.org', map, NOW)).toBe(0);
+    expect(getDomainSnoozeUntil('https://notgithub.com', map, NOW)).toBe(0);
+
+    const sessionObj = { 'snooze_domain_example.com': future };
+    expect(getDomainSnoozeUntil('https://sub.example.com/page', sessionObj, NOW)).toBe(future);
+  });
+
+  test('getTabSnoozeUntil(), isTabSnoozed(), getTabImmunityReason(), isTabEligible(), and computeNextCheckDelayMs()', () => {
+    const tab = makeTab({ id: 9, url: 'https://docs.github.com/page' });
+    const tabSnooze = new Map([[9, NOW + MINS(20)]]);
+    const domainSnooze = new Map([['github.com', NOW + MINS(50)]]);
+
+    expect(getTabSnoozeUntil(tab, tabSnooze, domainSnooze, NOW)).toBe(NOW + MINS(50));
+    expect(isTabSnoozed(tab, tabSnooze, domainSnooze, NOW)).toBe(true);
+
+    const s = makeSettings({ thresholdMinutes: 30 });
+    expect(getTabImmunityReason(tab, s, false, null, NOW + MINS(20), NOW)).toBe('snoozed');
+    expect(
+      isTabEligible(tab, s, NOW - MINS(60), NOW, false, false, false, null, {
+        snoozedUntil: NOW + MINS(20),
+      })
+    ).toEqual({ eligible: false, reason: 'snoozed' });
+
+    // Adaptive alarm wakes up when snooze expires instead of polling every 30s
+    const delay = computeNextCheckDelayMs(
+      [tab],
+      s,
+      { tab_9: NOW - MINS(60) },
+      {},
+      NOW,
+      null,
+      null,
+      MIN_ALARM_DELAY_MS,
+      { tabSnoozeMap: tabSnooze }
+    );
+    expect(delay).toBe(MINS(20));
   });
 });
