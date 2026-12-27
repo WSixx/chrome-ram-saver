@@ -196,6 +196,24 @@
 
   </div>
 
+  <!-- Reusable Tab Row Template (fast C++ cloneNode) -->
+  <template id="tab-item-template">
+    <div class="tab-item">
+      <div class="tab-info">
+        <img class="tab-favicon" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" />
+        <div class="tab-text-wrap">
+          <span class="tab-title"></span>
+          <span class="tab-domain"></span>
+        </div>
+      </div>
+      <div class="tab-meta">
+        <span class="tab-countdown hidden"></span>
+        <span class="tab-status-pill"></span>
+        <button type="button" class="btn-tab-action hidden"></button>
+      </div>
+    </div>
+  </template>
+
   <!-- Toast -->
   <div class="toast" id="toast"></div>
 

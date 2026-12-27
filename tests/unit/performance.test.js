@@ -7,6 +7,7 @@
 const {
   runSharedBenchmarks,
   runServiceWorkerBenchmarks,
+  runI18nBenchmark,
 } = require('../../scripts/benchmark');
 
 describe('Performance regression guards — Service Worker IPC & Startup', () => {
@@ -42,20 +43,26 @@ describe('Performance regression guards — Service Worker IPC & Startup', () =>
   });
 });
 
-describe('Performance regression guards — Shared CPU hot paths', () => {
+describe('Performance regression guards — Low-level V8 hot paths & I18n', () => {
   let sharedMetrics;
+  let i18nMetrics;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     sharedMetrics = runSharedBenchmarks();
+    i18nMetrics = await runI18nBenchmark();
   });
 
-  test('URL parsing, whitelist matching, eligibility, and alarm scheduling stay within CI-safe budgets', () => {
-    // Generous upper bounds catch O(N^2) regressions without flaking on shared CI CPUs
-    expect(sharedMetrics.extractHost.elapsedMs).toBeLessThan(1500);
-    expect(sharedMetrics.normalize.elapsedMs).toBeLessThan(1500);
-    expect(sharedMetrics.domainMatch.elapsedMs).toBeLessThan(2000);
-    expect(sharedMetrics.urlMatch.elapsedMs).toBeLessThan(2000);
-    expect(sharedMetrics.eligible.elapsedMs).toBeLessThan(2500);
-    expect(sharedMetrics.alarmDelay.elapsedMs).toBeLessThan(3000);
+  test('I18n.init("auto") uses native chrome.i18n with ZERO fetch calls when locale matches UI', () => {
+    expect(i18nMetrics.fetchCalls).toBe(0);
+  });
+
+  test('zero-allocation URL parsing, suffix trie whitelist, eligibility, and alarm scheduling stay fast', () => {
+    // CI-safe regression bounds (10x+ headroom above local ~1-25ms runs)
+    expect(sharedMetrics.extractHost.elapsedMs).toBeLessThan(300);
+    expect(sharedMetrics.normalize.elapsedMs).toBeLessThan(300);
+    expect(sharedMetrics.domainMatch.elapsedMs).toBeLessThan(400);
+    expect(sharedMetrics.urlMatch.elapsedMs).toBeLessThan(400);
+    expect(sharedMetrics.eligible.elapsedMs).toBeLessThan(600);
+    expect(sharedMetrics.alarmDelay.elapsedMs).toBeLessThan(800);
   });
 });

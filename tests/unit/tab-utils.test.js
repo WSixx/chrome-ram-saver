@@ -256,4 +256,19 @@ describe('compileWhitelist()', () => {
     expect(isDomainWhitelisted('https://github.com', empty)).toBe(false);
     expect(isUrlWhitelisted('https://github.com/page', empty)).toBe(false);
   });
+
+  test('reversed-label suffix trie prefers the most specific matching domain and handles edge URLs', () => {
+    const nested = compileWhitelist(['github.com', 'docs.github.com'], [
+      'https://example.com:8080/app',
+      'https://example.com/default-port',
+    ]);
+    expect(findMatchingDomain('https://api.docs.github.com/v1', nested)).toBe('docs.github.com');
+    expect(findMatchingDomain('https://gist.github.com/abc', nested)).toBe('github.com');
+    expect(findMatchingDomain('https://WWW.DOCS.GITHUB.COM:443/guide', nested)).toBe('docs.github.com');
+    expect(findMatchingUrl('https://example.com:443/default-port/sub?x=1', nested))
+      .toBe('https://example.com/default-port');
+    expect(findMatchingUrl('https://example.com:8080/app/item', nested))
+      .toBe('https://example.com:8080/app');
+    expect(normalizeUrl('https://example.com:443/a/../b/')).toBe('https://example.com/b');
+  });
 });

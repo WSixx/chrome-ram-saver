@@ -6,8 +6,17 @@
 (function () {
   const SUPPORTED = ['en', 'pt_BR', 'es'];
 
+  function mapLocaleCode(raw) {
+    const ui = (raw || 'en').toLowerCase();
+    if (ui.startsWith('pt')) return 'pt_BR';
+    if (ui.startsWith('es')) return 'es';
+    return 'en';
+  }
+
   const I18n = {
     _messages: {},
+    _cache: Object.create(null),
+    _useNative: false,
     _lang: 'en',
 
     async init(preferredLanguage) {
@@ -18,10 +27,7 @@
           ({ userLanguage = 'auto' } = await chrome.storage.sync.get('userLanguage'));
         }
         if (userLanguage === 'auto') {
-          const ui = (navigator.language || 'en').toLowerCase();
-          if (ui.startsWith('pt')) lang = 'pt_BR';
-          else if (ui.startsWith('es')) lang = 'es';
-          else lang = 'en';
+          lang = mapLocaleCode(navigator.language);
         } else {
           lang = SUPPORTED.includes(userLanguage) ? userLanguage : 'en';
         }
@@ -34,15 +40,46 @@
         document.documentElement.lang = lang === 'pt_BR' ? 'pt-BR' : lang;
       }
 
+      // Fast path: when target language matches Chrome's already-loaded native UI locale,
+      // read directly from C++ chrome.i18n.getMessage() (zero fetch, zero JSON parse).
+      try {
+        if (
+          typeof chrome !== 'undefined' &&
+          chrome.i18n &&
+          typeof chrome.i18n.getUILanguage === 'function' &&
+          typeof chrome.i18n.getMessage === 'function' &&
+          mapLocaleCode(chrome.i18n.getUILanguage()) === lang &&
+          Boolean(chrome.i18n.getMessage('appName'))
+        ) {
+          this._useNative = true;
+          this._messages = {};
+          return;
+        }
+      } catch {
+        // Fall through to JSON bundle load
+      }
+
+      this._useNative = false;
+      if (this._cache[lang]) {
+        this._messages = this._cache[lang];
+        return;
+      }
+
       try {
         const url = chrome.runtime.getURL(`_locales/${lang}/messages.json`);
         const resp = await fetch(url);
         this._messages = await resp.json();
+        this._cache[lang] = this._messages;
       } catch {
         try {
+          if (this._cache.en) {
+            this._messages = this._cache.en;
+            return;
+          }
           const url = chrome.runtime.getURL('_locales/en/messages.json');
           const resp = await fetch(url);
           this._messages = await resp.json();
+          this._cache.en = this._messages;
         } catch {
           this._messages = {};
         }
@@ -50,7 +87,9 @@
     },
 
     t(key, vars) {
-      let str = this._messages[key]?.message || chrome.i18n.getMessage(key) || key;
+      let str = this._useNative
+        ? (chrome.i18n.getMessage(key) || key)
+        : (this._messages[key]?.message || chrome.i18n.getMessage(key) || key);
       if (vars && typeof str === 'string') {
         for (const [k, v] of Object.entries(vars)) {
           str = str.replaceAll(`{${k}}`, String(v));

@@ -108,4 +108,32 @@ describe('utils/i18n.js runtime', () => {
     expect(el.placeholder).toBe('Search…');
     expect(el.title).toBe('Tooltip');
   });
+
+  test('uses native chrome.i18n fast-path with zero fetch() when UI locale matches', async () => {
+    const nativeDict = { appName: 'RAM Saver', greeting: 'Olá {name}!' };
+    const fetchMock = jest.fn(async () => ({ json: async () => ({}) }));
+    const sandbox = {
+      window: {},
+      navigator: { language: 'pt-BR' },
+      document: { documentElement: { lang: 'en' }, querySelectorAll: () => [] },
+      chrome: {
+        storage: { sync: { get: jest.fn(async () => ({ userLanguage: 'auto' })) } },
+        runtime: { getURL: jest.fn((p) => `chrome-extension://test/${p}`) },
+        i18n: {
+          getUILanguage: jest.fn(() => 'pt-BR'),
+          getMessage: jest.fn((k) => nativeDict[k] || ''),
+        },
+      },
+      fetch: fetchMock,
+      Object,
+      String,
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(I18N_SOURCE, sandbox);
+
+    await sandbox.I18n.init('auto');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sandbox.I18n.t('greeting', { name: 'Lucas' })).toBe('Olá Lucas!');
+  });
 });

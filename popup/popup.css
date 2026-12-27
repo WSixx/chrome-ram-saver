@@ -182,7 +182,7 @@ input:focus-visible,
   width: fit-content;
   max-width: 215px;
   box-shadow: var(--shadow);
-  transition: all 0.3s ease;
+  transition: border-color 0.25s ease, background-color 0.25s ease;
 }
 
 .status-dot {
@@ -212,7 +212,7 @@ input:focus-visible,
   border-radius: 50%;
   background: rgba(16,185,129,0.45);
   pointer-events: none;
-  animation: pulse-dot 2s ease-in-out infinite;
+  animation: pulse-dot 2s ease-in-out 3;
 }
 
 @keyframes pulse-dot {
@@ -278,7 +278,7 @@ input:focus-visible,
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
 .btn-resume:hover {
@@ -481,7 +481,7 @@ input:focus-visible,
   cursor: pointer;
   color: var(--text-secondary);
   font-family: inherit;
-  transition: all 0.18s ease;
+  transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
   white-space: nowrap;
   line-height: 1.6;
 }
@@ -557,7 +557,7 @@ input:focus-visible,
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
   width: 100%;
 }
 
@@ -601,7 +601,7 @@ input:focus-visible,
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .tabs-manager-header {
@@ -691,7 +691,7 @@ input:focus-visible,
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.18s ease;
+  transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
 }
 
 .btn-wake-all:hover {
@@ -725,7 +725,7 @@ input:focus-visible,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .filter-pill:hover {
@@ -765,6 +765,7 @@ input:focus-visible,
   flex-direction: column;
   gap: 4px;
   padding-right: 2px;
+  contain: layout style;
 }
 
 /* Custom slim scrollbar */
@@ -791,6 +792,7 @@ input:focus-visible,
   background: transparent;
   transition: background 0.15s ease;
   cursor: pointer;
+  contain: layout style;
   content-visibility: auto;
   contain-intrinsic-size: auto 38px;
 }
@@ -901,7 +903,7 @@ input:focus-visible,
   justify-content: center;
   cursor: pointer;
   font-size: 11px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, transform 0.15s ease;
   color: var(--text-secondary);
 }
 
