@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.4](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.3...v1.12.4) (2026-12-27)
+
+
+### Performance Improvements
+
+* **core:** add zero-alloc URL parser, suffix trie, native i18n fast-… ([8a0f563](https://github.com/WSixx/chrome-ram-saver/commit/8a0f563cc021a9b03faa5ccdac2de2ca61e64549))
+
 ## [1.12.3](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.2...v1.12.3) (2026-12-27)
 
 
