@@ -37,8 +37,8 @@
 
 ## How it works
 
-1. The **service worker** listens to tab events and records the last activity timestamp for each tab
-2. A **Chrome Alarm** fires every minute to check for tabs that have been inactive past the threshold
+1. The **service worker** tracks tab activity in memory (backed by `chrome.storage.session`) with micro-batched writes
+2. An adaptive **Chrome Alarm** schedules the next wakeup precisely for the earliest eligible background tab — allowing the service worker to sleep with zero idle polling
 3. Eligible tabs are suspended via `chrome.tabs.discard()` — Chrome's native, efficient API
 4. Suspended tabs stay in your tab bar and reload on click, just like before
 
@@ -72,7 +72,10 @@ ram-saver/
 │   └── options.js
 ├── utils/
 │   ├── shared.js             # Shared constants & pure logic (SW, UI, Jest)
-│   └── i18n.js               # Custom i18n loader (supports language picker)
+│   └── i18n.js               # Custom i18n loader (native fast-path + language picker)
+├── scripts/
+│   ├── benchmark.js          # Performance benchmark suite (V8 hot paths + SW IPC + i18n)
+│   └── extract-changelog.js  # Release note extractor for GitHub Releases
 ├── _locales/
 │   ├── en/messages.json
 │   ├── pt_BR/messages.json
@@ -87,7 +90,7 @@ ram-saver/
 
 ## Testing
 
-The project has two test suites. **Requires Node.js ≥ 22 (Node 26 LTS recommended).**
+The project has three automated test layers enforced in CI. **Requires Node.js ≥ 22 (Node 26 LTS recommended).**
 
 ### Setup
 
@@ -98,18 +101,32 @@ npx playwright install chromium   # for e2e only
 
 ### Unit tests (Jest)
 
-Pure logic — no browser, no Chrome APIs. Runs in milliseconds.
+Pure logic, Service Worker behavior, manifest integrity, localization parity, and security posture — no browser required. Runs in seconds.
 
 ```bash
-npm run test:unit          # run once
+npm run test:unit          # run all unit & regression suites
 npm run test:watch         # watch mode during development
 npm run test:coverage      # with coverage report
 ```
 
 Covers:
-- `normalizeUrl`, `isDomainWhitelisted`, `isUrlWhitelisted`, `isSystemUrl`
-- Tab eligibility logic (pinned, audible, whitelist, threshold, aggressive mode)
-- Input validation (`isValidDomain`, `isValidUrl`, `normalizeDomain`)
+- `normalizeUrl`, `extractHostname`, `compileWhitelist`, `isDomainWhitelisted`, `isUrlWhitelisted`, `isSystemUrl`
+- Tab eligibility, immunity reasons, snooze, RAM threshold, and adaptive alarm scheduling
+- Input validation, CSP/SSRF security hardening, Service Worker lifecycle, manifest structure, and trilingual i18n parity
+
+### Performance benchmarks & regression guards
+
+RAM Saver enforces automated performance regression guards as a **required CI gate** (`Performance Benchmarks & Regression Guards`) before E2E tests run, and publishes live benchmark summaries on every Pull Request.
+
+```bash
+npm run test:perf          # run performance & IPC regression guards (CI gate)
+npm run bench              # print full benchmark metrics (add `-- --json` for JSON output)
+```
+
+Verifies:
+- **V8 CPU hot paths**: zero-allocation URL parsing (`extractHostname`, `normalizeUrl`), reversed-label suffix trie whitelist matching, `isTabEligible`, and `computeNextCheckDelayMs` at 300-tab scale
+- **Service Worker IPC budgets**: zero `executeScript` injections during startup lazy-load, single-hydration `chrome.storage.session` mirror across warm alarm cycles, and micro-batched/coalesced writes & queries on burst tab creation
+- **I18n fast-path**: zero `fetch()` calls when the active language matches Chrome's native UI locale
 
 ### End-to-end tests (Playwright)
 
@@ -119,7 +136,7 @@ Opens Chrome with the extension installed and tests the real UI.
 npm run test:e2e
 ```
 
-Covers popup (toggle, timer, stats, buttons) and options page (slider, all toggles, whitelist CRUD, advanced section, stats, about).
+Covers popup (toggle, timer, snooze, live system RAM bar, window tabs manager, stats, buttons) and options page (slider, presets, all toggles, whitelist CRUD, advanced section, stats, about) without console or CSP errors.
 
 ### Code Quality & Linting
 
@@ -134,11 +151,15 @@ Uses ESLint to catch syntax errors, undeclared variables, and code smell before 
 ```
 tests/
 ├── unit/
-│   ├── tab-utils.test.js         # URL & domain utility tests
-│   ├── suspension-logic.test.js  # Eligibility & immunity logic tests
+│   ├── tab-utils.test.js         # URL, hostname & compiled whitelist tests
+│   ├── suspension-logic.test.js  # Eligibility, immunity, snooze, RAM & alarm tests
 │   ├── validation.test.js        # Input validation & normalization tests
+│   ├── service-worker.test.js    # Service Worker lifecycle, IPC auth & storage sync tests
+│   ├── performance.test.js       # Required CPU, IPC & startup regression guards
+│   ├── security.test.js          # MV3 CSP, anti-fingerprinting, DOM sink & SSRF tests
 │   ├── manifest.test.js          # Manifest structure, permissions & asset tests
 │   ├── i18n.test.js              # Trilingual parity & HTML key coverage tests
+│   ├── i18n-runtime.test.js      # Runtime i18n detection, native fast-path & interpolation tests
 │   └── extract-changelog.test.js # Changelog extraction for releases
 └── e2e/
     └── extension.test.js         # Playwright UI tests

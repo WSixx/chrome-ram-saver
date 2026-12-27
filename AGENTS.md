@@ -17,8 +17,9 @@ Dev dependencies (`eslint`, `jest`, `@playwright/test`, `globals`) are strictly 
 - `popup/popup.html`, `popup/popup.css`, `popup/popup.js` — Extension popup UI, quick whitelist actions, timer selector, and Window Tabs Manager drawer.
 - `options/options.html`, `options/options.css`, `options/options.js` — Full settings page (General, Advanced, Whitelist, Statistics, About).
 - `_locales/{en,pt_BR,es}/messages.json` — Trilingual localization files. Every key must exist in all three locales.
+- `scripts/benchmark.js` — Performance benchmark suite measuring V8 hot paths (`utils/shared.js`), Service Worker IPC & startup costs (`background/service-worker.js`), and `i18n` initialization (`utils/i18n.js`).
 - `scripts/extract-changelog.js` — Release note extractor for GitHub Releases.
-- `tests/unit/*.test.js` — Jest unit tests covering `utils/shared.js`, `manifest.json`, `_locales/*/messages.json`, and `scripts/extract-changelog.js`.
+- `tests/unit/*.test.js` — Jest unit, security, and performance regression tests covering `utils/shared.js`, `utils/i18n.js`, `background/service-worker.js`, `manifest.json`, `_locales/*/messages.json`, `scripts/benchmark.js`, and `scripts/extract-changelog.js`.
 - `tests/e2e/extension.test.js` — Playwright end-to-end tests launching Chromium with the unpacked extension loaded.
 
 ## Non-Negotiable Rules
@@ -38,7 +39,9 @@ Requires **Node.js ≥ 22** (Node 26 LTS recommended).
 ```bash
 npm ci                 # Install dev dependencies
 npm run lint           # Run ESLint across all JS/MJS files
-npm run test:unit      # Run Jest unit tests
+npm run test:unit      # Run all Jest unit & regression tests
+npm run test:perf      # Run performance & IPC regression guards (required CI gate)
+npm run bench          # Run full performance benchmark report (-- --json for JSON)
 npm run test:coverage  # Run Jest unit tests with coverage report
 npm run test:e2e       # Run Playwright E2E tests (requires Chromium installed)
 ```
@@ -46,5 +49,6 @@ npm run test:e2e       # Run Playwright E2E tests (requires Chromium installed)
 ## Verification Checklist Before Finishing
 
 - Run `npm run lint` (must pass with 0 errors and 0 warnings).
-- Run `npm run test:unit` (all suites must pass, including `i18n.test.js` parity & HTML key checks and `manifest.test.js` asset checks).
+- Run `npm run test:unit` (all suites must pass, including `i18n.test.js`, `manifest.test.js`, `security.test.js`, `service-worker.test.js`, and `performance.test.js`).
+- Run `npm run test:perf` (and `npm run bench` when changing `utils/shared.js`, `utils/i18n.js`, or `background/service-worker.js`) to ensure IPC, startup, and CPU budgets have no regressions.
 - Run `npm run test:e2e` whenever UI, manifest, or browser interaction code changes (when a display/Chromium environment is available).

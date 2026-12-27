@@ -52,9 +52,13 @@ Run these commands before opening a pull request:
 
 ```bash
 npm run lint           # ESLint static analysis (0 errors/warnings expected)
-npm run test:unit      # Jest unit tests (logic, validation, manifest, i18n, changelog)
+npm run test:unit      # Jest unit tests (logic, SW, security, manifest, i18n, performance)
+npm run test:perf      # Performance & IPC regression guards (required CI gate)
+npm run bench          # Full performance benchmark report (V8 hot paths, SW IPC, i18n)
 npm run test:coverage  # Unit tests with coverage report
 ```
+
+> **Performance Regression Gate:** Every Pull Request runs the required **`Performance Benchmarks & Regression Guards`** CI job (`npm run test:perf` + `npm run bench`) before E2E tests execute. Changes that introduce redundant Service Worker IPCs, startup script injections, or hot-path throughput regressions will fail CI.
 
 To run Playwright end-to-end tests:
 
@@ -77,8 +81,8 @@ This repository uses [Conventional Commits](https://www.conventionalcommits.org/
 - `refactor:` — code restructuring without behavior changes
 
 When opening a Pull Request:
-1. Never commit or push directly to `main` — always create a focused branch (e.g., `feat/battery-saver-mode` or `fix/whitelist-edge-case`).
-2. Ensure `npm run lint` and `npm run test:unit` pass cleanly.
+1. Never commit or push directly to `main` — always create a focused branch (e.g., `feat/battery-saver-mode`, `perf/ipc-cache`, or `fix/whitelist-edge-case`).
+2. Ensure `npm run lint`, `npm run test:unit`, and `npm run test:perf` pass cleanly (and inspect `npm run bench` output when touching hot paths or Service Worker IPC).
 3. Open a Pull Request targeting `main` and fill out the Pull Request template describing the problem, solution, and verification performed. Once merged into `main`, `release-please` automatically prepares the release PR and changelog.
 
 ## Reporting Bugs & Suggesting Features

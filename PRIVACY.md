@@ -23,6 +23,7 @@ All data used by RAM Saver stays within Chrome's built-in extension storage APIs
 
 - **`tabs`, `tabGroups`, `alarms`, `contextMenus`, `storage`:** Used strictly to monitor tab inactivity locally, protect pinned/audible/grouped tabs, schedule suspension and snooze checks, and discard inactive tabs via Chrome's native `chrome.tabs.discard()` API.
 - **`system.memory`:** Used strictly on-device via `chrome.system.memory.getInfo()` to display total/available system RAM in the UI and evaluate the optional RAM-usage threshold before auto-suspending. Hardware memory figures are never stored externally or transmitted.
+- **`favicon`:** Used strictly to render website icons in the popup tab manager from Chrome's built-in local `_favicon` cache without issuing any outbound HTTPS requests.
 - **`scripting` and `<all_urls>` host permission:** Used exclusively at the moment a background tab is about to be suspended, to:
   1. Check whether the tab has unsaved form inputs, textareas, editable content, Picture-in-Picture video, or live media streams (preventing data or call loss). Only a boolean/reason result is returned to the extension — no text, media, or form content is ever read, stored, or transmitted.
   2. Prepend the `💤` visual indicator to the tab title and switch the tab's favicon to the local suspended icon before discarding.
