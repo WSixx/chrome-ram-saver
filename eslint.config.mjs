@@ -68,6 +68,19 @@ export default [
     rules: sharedRules
   },
   {
+    files: ["docs/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "script",
+      globals: {
+        ...globals.browser,
+        module: "readonly",
+        RamSaverSiteI18n: "readonly"
+      }
+    },
+    rules: sharedRules
+  },
+  {
     files: ["scripts/**/*.js", "jest.config.js", "playwright.config.js"],
     languageOptions: {
       ecmaVersion: 2022,

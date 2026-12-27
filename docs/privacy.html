@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#111315">
+  <meta name="color-scheme" content="dark">
+  <title data-site-i18n="priv.meta.title">Privacy policy · RAM Saver</title>
+  <meta name="description" data-site-i18n-content="priv.meta.desc" content="RAM Saver collects nothing. It runs 100% locally with zero telemetry, zero analytics and zero external network requests.">
+  <link rel="icon" type="image/png" href="assets/icon48.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="i18n-site.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+  <header class="bar wrap">
+    <a class="brand" href="./" data-site-i18n-aria-label="brand.aria" aria-label="RAM Saver, home">
+      <img src="assets/icon48.png" width="32" height="32" alt="">
+      <span>RAM Saver</span>
+    </a>
+    <nav class="bar-nav" data-site-i18n-aria-label="nav.aria" aria-label="Main">
+      <a class="link" href="./" data-site-i18n="nav.home">Home</a>
+    </nav>
+    <div class="lang" role="group" data-site-i18n-aria-label="lang.aria" aria-label="Language">
+      <button type="button" data-lang="en" data-site-i18n-title="lang.en" title="English">EN</button>
+      <button type="button" data-lang="pt_BR" data-site-i18n-title="lang.pt_BR" title="Português (Brasil)">PT</button>
+      <button type="button" data-lang="es" data-site-i18n-title="lang.es" title="Español">ES</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="doc-head wrap" aria-labelledby="priv-title">
+      <h1 id="priv-title" class="display" data-rise data-site-i18n="priv.title">Privacy policy</h1>
+      <p class="lead" data-rise data-site-i18n="priv.intro">RAM Saver operates 100% locally inside your browser, with zero telemetry, zero analytics and zero external network requests.</p>
+      <p class="caption" data-rise data-site-i18n="priv.updated">Last updated: November 21, 2026</p>
+    </section>
+
+    <div class="chapter-surface doc">
+      <section class="wrap grid doc-row" aria-labelledby="p1">
+        <h2 id="p1" data-reveal data-site-i18n="priv.p1.h">What is collected</h2>
+        <div class="doc-body" data-reveal>
+          <p data-site-i18n="priv.p1.lead">Nothing. RAM Saver does not collect, store externally, sell or transmit personal data, browsing history, page contents, form inputs or usage analytics.</p>
+          <ul class="doc-list">
+            <li data-site-i18n="priv.p1.b1">Zero outbound requests: the extension talks to no remote server, API or third-party service. Icons, styles, scripts and locale files are bundled with it.</li>
+            <li data-site-i18n="priv.p1.b2">No tracking: no cookies, fingerprinting, crash reporting or telemetry SDKs.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="wrap grid doc-row" aria-labelledby="p2">
+        <h2 id="p2" data-reveal data-site-i18n="priv.p2.h">Where your settings live</h2>
+        <div class="doc-body" data-reveal>
+          <p data-site-i18n="priv.p2.lead">Everything stays inside Chrome’s own extension storage.</p>
+          <ul class="doc-list">
+            <li data-site-i18n="priv.p2.b1">chrome.storage.sync holds your preferences (inactivity timer, behaviour toggles, language, domain and URL whitelists). They sync across your Chrome profile if Chrome Sync is on.</li>
+            <li data-site-i18n="priv.p2.b2">chrome.storage.local holds local-only interface state and aggregate suspension counts.</li>
+            <li data-site-i18n="priv.p2.b3">chrome.storage.session holds temporary tab activity timestamps and per-tab flags. Chrome clears it when it closes.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="wrap grid doc-row" aria-labelledby="p3">
+        <h2 id="p3" data-reveal data-site-i18n="priv.p3.h">Permissions</h2>
+        <div class="doc-body" data-reveal>
+          <p data-site-i18n="priv.p3.lead">Each permission has one local purpose.</p>
+          <ul class="doc-list">
+            <li data-site-i18n="priv.p3.b1">tabs, tabGroups, alarms, contextMenus and storage: watch tab inactivity locally, protect pinned, audible and grouped tabs, schedule checks and discard inactive tabs with chrome.tabs.discard().</li>
+            <li data-site-i18n="priv.p3.b2">system.memory: reads total and available RAM on your device to show it in the interface and to apply the optional RAM threshold. These figures are never stored remotely or sent anywhere.</li>
+            <li data-site-i18n="priv.p3.b3">favicon: draws site icons in the tab manager from Chrome’s local favicon cache, with no outbound request.</li>
+            <li data-site-i18n="priv.p3.b4">scripting and the optional &lt;all_urls&gt; access: used only when a background tab is about to be suspended, to check for unsaved form input, picture in picture or live media streams (only a yes or no comes back) and to add the sleep indicator to the tab title and favicon.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="wrap grid doc-row" aria-labelledby="p4">
+        <h2 id="p4" data-reveal data-site-i18n="priv.p4.h">Open source</h2>
+        <div class="doc-body" data-reveal>
+          <p data-site-i18n="priv.p4.lead">RAM Saver is open source under the MIT licence. You can inspect the complete code on GitHub.</p>
+          <p><a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver">github.com/WSixx/chrome-ram-saver</a></p>
+        </div>
+      </section>
+
+      <section class="wrap grid doc-row" aria-labelledby="p5">
+        <h2 id="p5" data-reveal data-site-i18n="priv.p5.h">Contact</h2>
+        <div class="doc-body" data-reveal>
+          <p data-site-i18n="priv.p5.lead">For any question about this policy, open an issue on the repository.</p>
+          <p><a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/issues" data-site-i18n="priv.p5.link">Open an issue</a></p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <p class="foot-name" id="foot-name" aria-hidden="true">RAM Saver</p>
+      <div class="foot-row">
+        <nav class="foot-links" data-site-i18n-aria-label="nav.aria" aria-label="Main">
+          <a class="link-plain" href="./" data-site-i18n="nav.home">Home</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver" data-site-i18n="footer.repo">Repository</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/releases" data-site-i18n="footer.releases">Releases</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/blob/main/LICENSE" data-site-i18n="footer.license">MIT license</a>
+        </nav>
+        <p class="foot-legal" data-site-i18n="footer.legal">RAM Saver is not affiliated with Google. Chrome is a trademark of Google LLC.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
