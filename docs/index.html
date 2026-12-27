@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#111315">
+  <meta name="color-scheme" content="dark">
+  <title data-site-i18n="meta.title">RAM Saver: put idle Chrome tabs to sleep</title>
+  <meta name="description" data-site-i18n-content="meta.desc" content="RAM Saver is an open source Chrome extension that discards inactive tabs with chrome.tabs.discard(). No server, no account, no telemetry.">
+  <link rel="icon" type="image/png" href="assets/icon48.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="i18n-site.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+  <header class="bar wrap">
+    <a class="brand" href="./" data-site-i18n-aria-label="brand.aria" aria-label="RAM Saver, home">
+      <img src="assets/icon48.png" width="32" height="32" alt="">
+      <span>RAM Saver</span>
+    </a>
+    <nav class="bar-nav" data-site-i18n-aria-label="nav.aria" aria-label="Main">
+      <a class="link" href="#guards" data-site-i18n="nav.guards">Guards</a>
+      <a class="link" href="#screens" data-site-i18n="nav.screens">Screens</a>
+      <a class="link" href="#audit" data-site-i18n="nav.audit">Audit</a>
+      <a class="link" href="#install" data-site-i18n="nav.install">Install</a>
+    </nav>
+    <div class="lang" role="group" data-site-i18n-aria-label="lang.aria" aria-label="Language">
+      <button type="button" data-lang="en" data-site-i18n-title="lang.en" title="English">EN</button>
+      <button type="button" data-lang="pt_BR" data-site-i18n-title="lang.pt_BR" title="Português (Brasil)">PT</button>
+      <button type="button" data-lang="es" data-site-i18n-title="lang.es" title="Español">ES</button>
+    </div>
+    <a class="button bar-cta" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+  </header>
+
+  <main>
+    <section class="chapter hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <h1 id="hero-title" class="display" data-rise data-site-i18n="hero.title">Put idle Chrome tabs to sleep</h1>
+        <div class="grid hero-grid">
+          <div class="hero-copy">
+            <p class="lead" data-rise data-site-i18n="hero.lead">RAM Saver discards background tabs with Chrome’s own chrome.tabs.discard() once they have been idle for the time you choose. Each suspended tab frees about 60 MB, and it stays in your tab strip until you click it.</p>
+            <div class="hero-actions" data-rise>
+              <a class="button" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+              <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver" data-site-i18n="cta.source">Read the source</a>
+            </div>
+          </div>
+
+          <div class="bench" id="bench" data-ui role="group" data-site-i18n-aria-label="bench.aria" aria-label="Interactive tab strip: try suspending the idle tabs">
+            <div class="bench-controls">
+              <label class="bench-field">
+                <span data-site-i18n="bench.threshold">Suspend after</span>
+                <select id="bench-threshold">
+                  <option value="15">15 min</option>
+                  <option value="30" selected>30 min</option>
+                  <option value="45">45 min</option>
+                  <option value="60">60 min</option>
+                </select>
+              </label>
+              <button type="button" class="bench-btn bench-btn-main" id="bench-run" data-site-i18n="bench.suspendIdle">Suspend idle tabs</button>
+              <button type="button" class="bench-btn" id="bench-dups" data-site-i18n="bench.closeDup">Close duplicates</button>
+              <button type="button" class="bench-btn" id="bench-wake" data-site-i18n="bench.wakeAll">Wake all</button>
+            </div>
+            <ul class="tabs" id="bench-tabs" data-site-i18n-aria-label="bench.list" aria-label="Open tabs">
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">G</span>
+                <span class="tab-main"><span class="tab-title">Pull requests · chrome-ram-saver</span><span class="tab-meta"><span class="tab-host">github.com</span><span class="tab-chip" data-kind="protected" data-site-i18n="chip.current">Current</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.why">Why</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">M</span>
+                <span class="tab-main"><span class="tab-title">Weekly sync · Meet</span><span class="tab-meta"><span class="tab-host">meet.google.com</span><span class="tab-chip" data-kind="protected" data-site-i18n="chip.call">Call</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.why">Why</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">D</span>
+                <span class="tab-main"><span class="tab-title">Q4 report, draft</span><span class="tab-meta"><span class="tab-host">docs.google.com</span><span class="tab-chip" data-kind="protected" data-site-i18n="chip.form">Unsaved</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.why">Why</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">Y</span>
+                <span class="tab-main"><span class="tab-title">Lo-fi beats to work to</span><span class="tab-meta"><span class="tab-host">youtube.com</span><span class="tab-chip" data-kind="protected" data-site-i18n="chip.audio">Audio</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.why">Why</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">L</span>
+                <span class="tab-main"><span class="tab-title">Dashboard · localhost:3000</span><span class="tab-meta"><span class="tab-host">localhost:3000</span><span class="tab-chip" data-kind="protected" data-site-i18n="chip.allow">Whitelist</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.why">Why</button>
+              </li>
+              <li class="tab" data-state="suspended">
+                <img class="tab-icon tab-icon-sleep" src="assets/suspended32.png" width="28" height="28" alt="">
+                <span class="tab-main"><span class="tab-title">Sprint 14 · Linear</span><span class="tab-meta"><span class="tab-host">linear.app</span><span class="tab-chip" data-kind="sleep" data-site-i18n="chip.suspended">Suspended</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.wake">Wake</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">M</span>
+                <span class="tab-main"><span class="tab-title">Web APIs | MDN</span><span class="tab-meta"><span class="tab-host">developer.mozilla.org</span><span class="tab-chip" data-kind="idle">Idle 41m</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.suspend">Suspend</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">M</span>
+                <span class="tab-main"><span class="tab-title">Web APIs | MDN</span><span class="tab-meta"><span class="tab-host">developer.mozilla.org#examples</span><span class="tab-chip" data-kind="dup" data-site-i18n="chip.duplicate">Duplicate</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.suspend">Suspend</button>
+              </li>
+              <li class="tab" data-state="awake">
+                <span class="tab-icon" aria-hidden="true">S</span>
+                <span class="tab-main"><span class="tab-title">google-chrome questions</span><span class="tab-meta"><span class="tab-host">stackoverflow.com</span><span class="tab-chip" data-kind="idle">Idle 18m</span></span></span>
+                <button type="button" class="tab-act" data-site-i18n="act.suspend">Suspend</button>
+              </li>
+            </ul>
+            <p class="bench-readout"><output id="bench-readout" data-site-i18n="bench.readoutNone">Nothing suspended. Each tab frees about 60 MB.</output></p>
+            <p class="bench-say" id="bench-say" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="guards" class="chapter chapter-surface" aria-labelledby="guards-title">
+      <div class="wrap grid">
+        <div class="guards-text">
+          <h2 id="guards-title" class="head" data-reveal data-site-i18n="guards.title">What it never touches</h2>
+          <p class="lead" data-reveal data-site-i18n="guards.lead">Suspending is the last step. Before a tab is discarded the extension checks the guards below, and any one of them keeps the tab awake.</p>
+          <table class="guards" data-reveal>
+            <thead>
+              <tr>
+                <th scope="col" data-site-i18n="guards.col.guard">Guard</th>
+                <th scope="col" data-site-i18n="guards.col.keeps">What it keeps awake</th>
+                <th scope="col" data-site-i18n="guards.col.default">Default</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row" data-site-i18n="guards.g1.name">Audio and video</th><td data-site-i18n="guards.g1.text">Tabs that are playing sound.</td><td data-site-i18n="guards.on">On</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g2.name">Pinned tabs</th><td data-site-i18n="guards.g2.text">Tabs you pinned in the strip.</td><td data-site-i18n="guards.on">On</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g3.name">Unsaved forms</th><td data-site-i18n="guards.g3.text">Typed text, selects and rich editors you have touched. Password and file fields are left out.</td><td data-site-i18n="guards.on">On</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g4.name">Calls and picture in picture</th><td data-site-i18n="guards.g4.text">Camera or microphone streams and floating video.</td><td data-site-i18n="guards.on">On</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g5.name">Tab groups</th><td data-site-i18n="guards.g5.text">Every tab inside a Chrome tab group.</td><td data-site-i18n="guards.off">Off</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g6.name">Offline pages</th><td data-site-i18n="guards.g6.text">Tabs that could not reload while you are offline.</td><td data-site-i18n="guards.on">On</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g7.name">RAM threshold</th><td data-site-i18n="guards.g7.text">Suspend only when system memory use is above your percentage (80% by default).</td><td data-site-i18n="guards.off">Off</td></tr>
+              <tr><th scope="row" data-site-i18n="guards.g8.name">Whitelist</th><td data-site-i18n="guards.g8.text">Domains, exact URLs, localhost, IPv4 addresses and ports that you list.</td><td data-site-i18n="guards.yours">Yours</td></tr>
+            </tbody>
+          </table>
+          <p class="note" data-reveal data-site-i18n="guards.note">Form, call and picture in picture detection needs the optional site access permission. Without it, tabs are still suspended and only those checks are skipped.</p>
+        </div>
+        <figure class="guards-shot" data-reveal>
+          <img src="assets/popup-overview.png" width="700" height="1496" loading="lazy" decoding="async" data-site-i18n-alt="guards.shot.alt" alt="The RAM Saver popup in the dark theme: 240 MB saved, 4 tabs suspended, system RAM at 47 percent, and the window tab list.">
+          <figcaption class="caption" data-site-i18n="guards.shot.cap">The popup, with the window tab manager open.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="screens" class="chapter" aria-labelledby="screens-title">
+      <div class="wrap">
+        <h2 id="screens-title" class="head" data-reveal data-site-i18n="screens.title">Real screenshots</h2>
+        <div class="grid shots">
+          <p class="lead screens-lead" data-reveal data-site-i18n="screens.lead">Captured from the unpacked extension in Chromium. The figures are sample data seeded for the capture.</p>
+          <figure class="shot shot-stats" data-reveal>
+            <img src="assets/options-stats.png" width="2000" height="1381" loading="lazy" decoding="async" data-site-i18n-alt="screens.s1.alt" alt="The RAM Saver statistics page: 842 tabs suspended in total, 49.3 GB of estimated RAM saved, 43 suspended today, a peak of 38 tabs and a 7 day bar chart.">
+            <figcaption class="caption"><strong data-site-i18n="screens.s1.title">Statistics</strong> <span data-site-i18n="screens.s1.cap">Totals, the 7 day history and the system RAM reading. All of it is stored on this device.</span></figcaption>
+          </figure>
+          <figure class="shot shot-tabs" data-reveal>
+            <img src="assets/popup-tabs.png" width="636" height="590" loading="lazy" decoding="async" data-site-i18n-alt="screens.s2.alt" alt="The window tab list with Immune, Suspended and Inactive labels and a countdown.">
+            <figcaption class="caption"><strong data-site-i18n="screens.s2.title">Window tabs</strong> <span data-site-i18n="screens.s2.cap">Filter by status, see the countdown or the reason a tab is protected, wake one tab or all of them.</span></figcaption>
+          </figure>
+          <figure class="shot shot-white" data-reveal>
+            <img src="assets/options-whitelist.png" width="2000" height="1381" loading="lazy" decoding="async" data-site-i18n-alt="screens.s3.alt" alt="The whitelist page listing localhost, github.com and 192.168.1.50 as excluded domains, and one excluded URL.">
+            <figcaption class="caption"><strong data-site-i18n="screens.s3.title">Whitelist</strong> <span data-site-i18n="screens.s3.cap">Domains and exact URLs, with live search and batch paste.</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="audit" class="chapter chapter-paper" aria-labelledby="audit-title">
+      <div class="wrap grid">
+        <div class="audit-text">
+          <h2 id="audit-title" class="head" data-reveal data-site-i18n="audit.title">Checkable in the repository</h2>
+          <p class="lead" data-reveal data-site-i18n="audit.lead">Nothing here asks for trust. Each figure points to a file you can open.</p>
+          <dl class="facts">
+            <div class="fact" data-reveal>
+              <dt><span class="fact-fig" data-site-i18n="audit.a1.fig">0</span> <span class="fact-label" data-site-i18n="audit.a1.label">outbound requests</span></dt>
+              <dd data-site-i18n="audit.a1.text">The extension pages run under connect-src ’self’. No analytics, no web fonts, no remote scripts.</dd>
+            </div>
+            <div class="fact" data-reveal>
+              <dt><span class="fact-fig" data-site-i18n="audit.a2.fig">0</span> <span class="fact-label" data-site-i18n="audit.a2.label">runtime dependencies</span></dt>
+              <dd data-site-i18n="audit.a2.text">Plain JavaScript, HTML and CSS with no bundler. The dev dependencies only lint and test.</dd>
+            </div>
+            <div class="fact" data-reveal>
+              <dt><span class="fact-fig" data-site-i18n="audit.a3.fig">60 MB</span> <span class="fact-label" data-site-i18n="audit.a3.label">estimated per tab</span></dt>
+              <dd data-site-i18n="audit.a3.text">A fixed, conservative estimate. Manifest V3 gives extensions no per-tab memory figure.</dd>
+            </div>
+            <div class="fact" data-reveal>
+              <dt><span class="fact-fig" data-site-i18n="audit.a4.fig">MIT</span> <span class="fact-label" data-site-i18n="audit.a4.label">licence</span></dt>
+              <dd data-site-i18n="audit.a4.text">The full source is on GitHub.</dd>
+            </div>
+          </dl>
+        </div>
+        <div class="audit-code" data-reveal>
+          <p class="caption" data-site-i18n="audit.code.cap">From manifest.json</p>
+          <pre><code>"content_security_policy": {
+  "extension_pages":
+    "default-src 'self';
+     script-src 'self';
+     style-src 'self';
+     img-src 'self' data:;
+     connect-src 'self';
+     object-src 'none';
+     base-uri 'none';
+     form-action 'none';
+     frame-ancestors 'none'"
+},
+"optional_host_permissions": [
+  "&lt;all_urls&gt;"
+]</code></pre>
+          <p data-site-i18n="audit.optional">Site access (&lt;all_urls&gt;) is optional. It is requested only if you turn on form, call and picture in picture detection.</p>
+          <p><a class="link-plain" href="privacy.html" data-site-i18n="audit.privacy">Read the privacy policy</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="chapter" aria-labelledby="install-title">
+      <div class="wrap grid">
+        <div class="install-text">
+          <h2 id="install-title" class="head" data-reveal data-site-i18n="install.title">Install from a release</h2>
+          <p class="lead" data-reveal data-site-i18n="install.lead">Download the zip from the latest release, unzip it and load it as an unpacked extension.</p>
+          <div class="hero-actions" data-reveal>
+            <a class="button" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+            <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/releases" data-site-i18n="install.releases">All releases</a>
+          </div>
+        </div>
+        <div class="install-steps">
+          <ol class="steps">
+            <li data-reveal data-site-i18n="install.i1">Download ram-saver-vX.Y.Z.zip from the latest release and unzip it.</li>
+            <li data-reveal data-site-i18n="install.i2">Open chrome://extensions and turn on Developer mode.</li>
+            <li data-reveal data-site-i18n="install.i3">Choose Load unpacked and select the unzipped folder.</li>
+          </ol>
+          <p data-reveal data-site-i18n="install.sha">Each release also ships a .sha256 file. Compare it with the zip before you load it.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <p class="foot-name" id="foot-name" aria-hidden="true">RAM Saver</p>
+      <div class="foot-row">
+        <nav class="foot-links" data-site-i18n-aria-label="nav.aria" aria-label="Main">
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver" data-site-i18n="footer.repo">Repository</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/releases" data-site-i18n="footer.releases">Releases</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/blob/main/CHANGELOG.md" data-site-i18n="footer.changelog">Changelog</a>
+          <a class="link-plain" href="privacy.html" data-site-i18n="footer.privacy">Privacy policy</a>
+          <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/blob/main/LICENSE" data-site-i18n="footer.license">MIT license</a>
+        </nav>
+        <p class="foot-legal" data-site-i18n="footer.legal">RAM Saver is not affiliated with Google. Chrome is a trademark of Google LLC.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
