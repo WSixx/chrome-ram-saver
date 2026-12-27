@@ -23,6 +23,26 @@ const {
 
 const EXTENSION_ORIGIN = chrome.runtime.getURL('');
 
+/**
+ * Resolves a tab's favicon using Chrome's local MV3 `_favicon` C++/SQLite cache
+ * (zero outbound network traffic) while preserving own-extension suspended icons.
+ * @param {chrome.tabs.Tab} tab
+ * @returns {string}
+ */
+function getLocalFaviconUrl(tab) {
+  if (tab.favIconUrl && tab.favIconUrl.startsWith(EXTENSION_ORIGIN)) {
+    const safeOwn = sanitizeFaviconUrl(tab.favIconUrl, EXTENSION_ORIGIN);
+    if (safeOwn) return safeOwn;
+  }
+  if (tab.discarded) {
+    return '../icons/suspended16.png';
+  }
+  if (tab.url && !isSystemUrl(tab.url) && (tab.url.startsWith('https://') || tab.url.startsWith('http://'))) {
+    return `${EXTENSION_ORIGIN}_favicon/?pageUrl=${encodeURIComponent(tab.url)}&size=16`;
+  }
+  return '../icons/icon16.png';
+}
+
 // ---------------------------------------------------------------------------
 // DOM refs
 // ---------------------------------------------------------------------------
@@ -383,7 +403,7 @@ function buildWindowTabsDOM(tabs, sessionData) {
     fav.loading = 'lazy';
     fav.decoding = 'async';
     fav.referrerPolicy = 'no-referrer';
-    fav.src = sanitizeFaviconUrl(tab.favIconUrl, EXTENSION_ORIGIN) || '../icons/icon16.png';
+    fav.src = getLocalFaviconUrl(tab);
     fav.onerror = () => {
       fav.onerror = null;
       fav.src = '../icons/icon16.png';

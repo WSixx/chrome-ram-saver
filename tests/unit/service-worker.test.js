@@ -212,6 +212,8 @@ function loadServiceWorker({
     sendMessage,
     events: {
       onAlarm,
+      onStartup,
+      onCreated,
       onContextMenuClicked,
       onStorageChanged,
     },
@@ -409,5 +411,45 @@ describe('background/service-worker.js', () => {
     const badWin = await sw.sendMessage({ action: 'wakeWindowTabs', windowId: 'bad' });
     expect(badWin.woken).toBe(0);
     expect(sw.chrome.tabs.reload).not.toHaveBeenCalled();
+  });
+
+  test('startup lazy-load discards eligible tabs directly without injecting scripts', async () => {
+    const sw = loadServiceWorker({
+      sync: { lazyLoadStartup: true, markSuspendedTitle: true },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://bg1.example.com' },
+        { id: 3, windowId: 1, active: false, discarded: false, url: 'https://bg2.example.com' },
+      ],
+    });
+
+    await Promise.all(sw.events.onStartup.emit());
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(3);
+    expect(sw.chrome.scripting.executeScript).not.toHaveBeenCalled();
+  });
+
+  test('syncs session exemption changes from storage.onChanged without extra session.get IPC', async () => {
+    const oldTime = Date.now() - 60 * 60 * 1000;
+    const sw = loadServiceWorker({
+      sync: { thresholdMinutes: 30 },
+      session: { tab_2: oldTime },
+      tabs: [
+        { id: 1, windowId: 1, active: true, discarded: false, url: 'https://active.example.com' },
+        { id: 2, windowId: 1, active: false, discarded: false, url: 'https://idle.example.com' },
+      ],
+    });
+
+    // Hydrate cache via initial pause/check or storage.onChanged exemption
+    sw.events.onStorageChanged.emit({ exempt_tab_2: { newValue: true } }, 'session');
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalled();
+
+    // Removing exemption allows suspension on next alarm without another session.get
+    const getsBefore = sw.sessionArea.get.mock.calls.length;
+    sw.events.onStorageChanged.emit({ exempt_tab_2: { oldValue: true } }, 'session');
+    await Promise.all(sw.events.onAlarm.emit({ name: shared.ALARM_NAME }));
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(2);
+    expect(sw.sessionArea.get.mock.calls.length).toBe(getsBefore);
   });
 });
