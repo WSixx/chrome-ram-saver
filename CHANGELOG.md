@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.17.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.16.0...v1.17.0) (2026-12-27)
+
+
+### Features
+
+* add GitHub Pages showcase and DESIGN.md ([4e4a250](https://github.com/WSixx/chrome-ram-saver/commit/4e4a2509976b88dc5030255430e9d75ed4bb8383))
+* add GitHub Pages showcase and DESIGN.md ([ae55ae0](https://github.com/WSixx/chrome-ram-saver/commit/ae55ae02afce317ec2f45cc0666774d6aa518ad6))
+* **pages:** link Chrome Web Store CTA and refine footer ([9d5bc53](https://github.com/WSixx/chrome-ram-saver/commit/9d5bc53cba3b1b79d68dc4b769dbc2c64a384692))
+* **pages:** link Chrome Web Store CTA and refine footer ([63ecda3](https://github.com/WSixx/chrome-ram-saver/commit/63ecda31ccac3e74b82013e82a681bec40213379))
+
+
+### Bug Fixes
+
+* **ci:** pin exact commit SHA for actions/deploy-pages v4.0.5 ([3cbc5a8](https://github.com/WSixx/chrome-ram-saver/commit/3cbc5a87be48b9abe7c703537fcf9a4575d8a8ae))
+* **ci:** pin exact commit SHA for actions/deploy-pages v4.0.5 ([9082641](https://github.com/WSixx/chrome-ram-saver/commit/9082641267e5b4cad5815b1b40d9527c8fc1c4c7))
+
+
+### Dependencies & Maintenance
+
+* **ci:** upgrade GitHub Pages actions to Node 24 releases ([f7a0a07](https://github.com/WSixx/chrome-ram-saver/commit/f7a0a07ae29062a2c132981c58a02a8bf5ba38f9))
+* **ci:** upgrade GitHub Pages actions to Node 24 releases ([458f20a](https://github.com/WSixx/chrome-ram-saver/commit/458f20a5d4181fb4c16f59debc2c96d5122ec4d1))
+
+
+### Documentation
+
+* switch README badges from shields.io to badgen.net ([0242604](https://github.com/WSixx/chrome-ram-saver/commit/02426049132754c7f2be8a5eaa6364f852ddf98c))
+* switch README badges from shields.io to badgen.net ([acc04fd](https://github.com/WSixx/chrome-ram-saver/commit/acc04fd415e1f814004e1e89bd3f2394ca315b48))
+
 ## [1.16.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.15.0...v1.16.0) (2026-12-27)
 
 
