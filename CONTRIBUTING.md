@@ -44,7 +44,7 @@ Avoid duplicating normalization, validation, or tab eligibility logic across fil
   - `_locales/en/messages.json`
   - `_locales/pt_BR/messages.json`
   - `_locales/es/messages.json`
-- Use `data-i18n`, `data-i18n-placeholder`, or `data-i18n-title` attributes in HTML and `I18n.t(key, vars)` in JavaScript.
+- Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title`, or `data-i18n-aria-label` attributes in HTML and `I18n.t(key, vars)` in JavaScript.
 - Unit tests (`tests/unit/i18n.test.js`) automatically verify key parity across all three locales and ensure every `data-i18n*` key in HTML exists in every locale file.
 
 ### Code Quality & Testing
