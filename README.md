@@ -5,11 +5,11 @@
 [Chrome Web Store](https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko) · [Website](https://wsixx.github.io/chrome-ram-saver/) · [Privacy Policy](https://wsixx.github.io/chrome-ram-saver/privacy.html) · [Latest Release](https://github.com/WSixx/chrome-ram-saver/releases/latest)
 
 [![CI](https://github.com/WSixx/chrome-ram-saver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/WSixx/chrome-ram-saver/actions/workflows/ci.yml)
-[![GitHub release](https://img.shields.io/github/v/release/WSixx/chrome-ram-saver?color=2ea44f&logo=github)](https://github.com/WSixx/chrome-ram-saver/releases)
-[![Manifest V3](https://img.shields.io/badge/Chrome_MV3-Compliant-blue?logo=googlechrome&logoColor=white)](https://developer.chrome.com/docs/extensions/mv3/)
-[![ESLint](https://img.shields.io/badge/Code_Quality-ESLint-4B32C3?logo=eslint&logoColor=white)](https://eslint.org/)
-[![Zero Telemetry](https://img.shields.io/badge/Telemetry-0%25_Local-brightgreen?logo=shield&logoColor=white)](https://github.com/WSixx/chrome-ram-saver#-privacy--zero-telemetry)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/WSixx/chrome-ram-saver/blob/main/LICENSE)
+[![GitHub release](https://badgen.net/github/release/WSixx/chrome-ram-saver?color=2ea44f&icon=github)](https://github.com/WSixx/chrome-ram-saver/releases)
+[![Manifest V3](https://badgen.net/badge/Chrome%20MV3/Compliant/blue?icon=chrome)](https://developer.chrome.com/docs/extensions/mv3/)
+[![ESLint](https://badgen.net/badge/Code%20Quality/ESLint/4B32C3)](https://eslint.org/)
+[![Zero Telemetry](https://badgen.net/badge/Telemetry/0%25%20Local/green)](https://github.com/WSixx/chrome-ram-saver#-privacy--zero-telemetry)
+[![License: MIT](https://badgen.net/github/license/WSixx/chrome-ram-saver?color=dfb317)](https://github.com/WSixx/chrome-ram-saver/blob/main/LICENSE)
 
 <p align="center">
   <img src=".github/assets/promo-tile.jpg" alt="RAM Saver — Suspend inactive tabs automatically & save Chrome memory" width="440" />
