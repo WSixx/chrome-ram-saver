@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.13.1](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.0...v1.13.1) (2026-12-27)
+
+
+### Documentation
+
+* document automated release benchmark baselines and PR comparison ([bb97182](https://github.com/WSixx/chrome-ram-saver/commit/bb9718284a3912d82c156554defb5231bfdfbdaa))
+
+
+### CI/CD & Tooling
+
+* save release performance baseline and compare automatically on PRs ([ad7fa90](https://github.com/WSixx/chrome-ram-saver/commit/ad7fa901f5dbba80d2934e6bef94477f8b2d1fbc))
+
 ## [1.13.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.6...v1.13.0) (2026-12-27)
 
 
