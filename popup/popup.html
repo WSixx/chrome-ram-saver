@@ -131,10 +131,16 @@
         <span class="btn-icon">⚡</span>
         <span data-i18n="suspendAll">Suspend All Inactive Tabs</span>
       </button>
-      <button type="button" class="btn-settings" id="btn-settings">
-        <span>⚙️</span>
-        <span data-i18n="openSettings">Settings</span>
-      </button>
+      <div class="actions-secondary-row">
+        <button type="button" class="btn-settings" id="btn-suspend-window" data-i18n-title="suspendWindowTitle">
+          <span>🪟</span>
+          <span data-i18n="suspendWindowBtn">This window</span>
+        </button>
+        <button type="button" class="btn-settings" id="btn-settings">
+          <span>⚙️</span>
+          <span data-i18n="openSettings">Settings</span>
+        </button>
+      </div>
     </div>
 
     <!-- Window Tabs Manager -->
@@ -171,6 +177,15 @@
           </div>
           <button
             type="button"
+            class="btn-duplicates hidden"
+            id="btn-close-duplicates"
+            data-i18n-title="closeDuplicatesTitle"
+          >
+            <span>🧹</span>
+            <span id="duplicates-count-label">0</span>
+          </button>
+          <button
+            type="button"
             class="btn-wake-all hidden"
             id="btn-wake-all"
             data-i18n-title="wakeAllTitle"
@@ -179,6 +194,8 @@
             <span data-i18n="wakeAllBtn">Wake all</span>
           </button>
         </div>
+
+        <div class="tab-groups-bar hidden" id="tab-groups-bar" role="group"></div>
 
         <div class="tab-filter-pills" id="tab-filter-pills" role="group">
           <button type="button" class="filter-pill active" data-filter="all" aria-pressed="true" data-i18n="filterAll">All</button>
@@ -203,7 +220,10 @@
         <img class="tab-favicon" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" />
         <div class="tab-text-wrap">
           <span class="tab-title"></span>
-          <span class="tab-domain"></span>
+          <div class="tab-sub-row">
+            <span class="tab-group-badge hidden"></span>
+            <span class="tab-domain"></span>
+          </div>
         </div>
       </div>
       <div class="tab-meta">

@@ -108,6 +108,7 @@ function loadServiceWorker({
         tabState.filter((t) => {
           if (q.discarded !== undefined && Boolean(t.discarded) !== q.discarded) return false;
           if (q.windowId !== undefined && t.windowId !== q.windowId) return false;
+          if (q.groupId !== undefined && t.groupId !== q.groupId) return false;
           if (q.active !== undefined && Boolean(t.active) !== q.active) return false;
           return true;
         })
@@ -126,6 +127,13 @@ function loadServiceWorker({
         const t = tabState.find((x) => x.id === id);
         if (t) Object.assign(t, props);
         return t;
+      }),
+      remove: jest.fn(async (ids) => {
+        const list = Array.isArray(ids) ? ids : [ids];
+        for (const id of list) {
+          const idx = tabState.findIndex((t) => t.id === id);
+          if (idx !== -1) tabState.splice(idx, 1);
+        }
       }),
       onActivated,
       onUpdated,
@@ -559,5 +567,46 @@ describe('background/service-worker.js', () => {
       }],
     });
     expect(editableRes).toEqual({ aborted: true, reason: 'form', faviconChanged: false });
+  });
+
+  test('handles suspendWindowTabs, suspendGroupTabs, wakeGroupTabs, closeDuplicateTabs, and dailyHistory', async () => {
+    const sw = loadServiceWorker({
+      sync: { noSuspendGrouped: true },
+      tabs: [
+        { id: 1, windowId: 1, index: 0, active: true, discarded: false, groupId: -1, url: 'https://a.com' },
+        { id: 2, windowId: 1, index: 1, active: false, discarded: false, groupId: -1, url: 'https://a.com#dup' },
+        { id: 3, windowId: 1, index: 2, active: false, discarded: false, groupId: 7, url: 'https://g1.com' },
+        { id: 4, windowId: 1, index: 3, active: false, discarded: false, groupId: 7, url: 'https://g2.com' },
+        { id: 5, windowId: 2, index: 0, active: false, discarded: false, groupId: -1, url: 'https://other-win.com' },
+      ],
+    });
+
+    // Close duplicates in window 1 closes tab 2 (keeps active tab 1)
+    const dupResp = await sw.sendMessage({ action: 'closeDuplicateTabs', windowId: 1 });
+    expect(dupResp).toEqual({ closed: 1 });
+    expect(sw.chrome.tabs.remove).toHaveBeenCalledWith([2]);
+
+    // Explicit suspendGroupTabs suspends group 7 even though noSuspendGrouped=true
+    const suspGroup = await sw.sendMessage({ action: 'suspendGroupTabs', groupId: 7 });
+    expect(suspGroup).toEqual({ suspended: 2 });
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(3);
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(4);
+    expect(sw.chrome.tabs.discard).not.toHaveBeenCalledWith(5);
+
+    // dailyHistory recorded the 2 suspensions for today
+    const stats = await sw.sendMessage({ action: 'getStats' });
+    const today = shared.getLocalDateKey();
+    expect(stats.dailyHistory[today]).toBe(2);
+
+    // wakeGroupTabs reloads group 7 tabs
+    const wakeGroup = await sw.sendMessage({ action: 'wakeGroupTabs', groupId: 7 });
+    expect(wakeGroup).toEqual({ woken: 2 });
+    expect(sw.chrome.tabs.reload).toHaveBeenCalledWith(3);
+    expect(sw.chrome.tabs.reload).toHaveBeenCalledWith(4);
+
+    // suspendWindowTabs targets only window 2
+    const suspWin = await sw.sendMessage({ action: 'suspendWindowTabs', windowId: 2 });
+    expect(suspWin).toEqual({ suspended: 1 });
+    expect(sw.chrome.tabs.discard).toHaveBeenCalledWith(5);
   });
 });

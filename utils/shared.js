@@ -19,7 +19,9 @@
   const SYNC_ITEM_QUOTA_BYTES = 8192;
   const MAX_SNOOZE_MINUTES = 1440;
   const MAX_DATA_FAVICON_LENGTH = 16384;
+  const STATS_HISTORY_DAYS = 7;
   const SUPPORTED_LANGUAGES = Object.freeze(['auto', 'en', 'pt_BR', 'es']);
+  const SUPPORTED_THEMES = Object.freeze(['auto', 'light', 'dark']);
   const TIMER_PRESETS_MINUTES = Object.freeze([2, 5, 10, 15, 30, 60, 120, 240, 480, 720]);
   const SNOOZE_PRESETS_MINUTES = Object.freeze([30, 60, 120, 240]);
   const SYSTEM_URL_PREFIXES = Object.freeze([
@@ -37,6 +39,7 @@
     whitelist: [],
     whitelistUrls: [],
     userLanguage: 'auto',
+    theme: 'auto',
     // Behavior toggles
     noSuspendAudio: true,
     noSuspendPinned: true,
@@ -589,6 +592,10 @@
       clean.userLanguage = raw.userLanguage;
     }
 
+    if (typeof raw.theme === 'string' && SUPPORTED_THEMES.includes(raw.theme)) {
+      clean.theme = raw.theme;
+    }
+
     if (Array.isArray(raw.whitelist)) {
       const sanitizedDomains = [];
       for (let i = 0; i < raw.whitelist.length && sanitizedDomains.length < MAX_WHITELIST_ITEMS; i++) {
@@ -1104,6 +1111,307 @@
   }
 
   /**
+   * Updates a date-keyed suspension count map (`{ 'YYYY-MM-DD': count }`) and
+   * prunes entries older than the most recent `maxDays` unique dates.
+   * @param {Record<string, number>|null|undefined} prevHistory
+   * @param {string} dateKey
+   * @param {number} addedCount
+   * @param {number} [maxDays=STATS_HISTORY_DAYS]
+   * @returns {Record<string, number>}
+   */
+  function updateDailyHistory(prevHistory, dateKey, addedCount, maxDays = STATS_HISTORY_DAYS) {
+    const next = Object.create(null);
+    if (prevHistory && typeof prevHistory === 'object') {
+      const keys = Object.keys(prevHistory);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+        const val = Number(prevHistory[k]);
+        if (Number.isFinite(val) && val >= 0) {
+          next[k] = Math.round(val);
+        }
+      }
+    }
+
+    if (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) && addedCount > 0) {
+      next[dateKey] = (next[dateKey] || 0) + Math.round(addedCount);
+    }
+
+    const sortedKeys = Object.keys(next).sort();
+    const keepStart = Math.max(0, sortedKeys.length - maxDays);
+    const trimmed = {};
+    for (let i = keepStart; i < sortedKeys.length; i++) {
+      const k = sortedKeys[i];
+      trimmed[k] = next[k];
+    }
+    return trimmed;
+  }
+
+  /**
+   * Builds a contiguous array of the last `days` calendar days (oldest → today)
+   * combining `dailyHistory` with legacy `dailyStats` for today.
+   * @param {Record<string, number>|null|undefined} history
+   * @param {{ date?: string, count?: number }|null|undefined} dailyStats
+   * @param {number} [days=STATS_HISTORY_DAYS]
+   * @param {Date|number} [refDate=new Date()]
+   * @returns {Array<{ dateKey: string, count: number, isToday: boolean }>}
+   */
+  function buildRecentDailySeries(history, dailyStats, days = STATS_HISTORY_DAYS, refDate = new Date()) {
+    const base = refDate instanceof Date ? new Date(refDate.getTime()) : new Date(refDate);
+    const safeHistory = history && typeof history === 'object' ? history : {};
+    const series = [];
+    for (let offset = days - 1; offset >= 0; offset--) {
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
+      const dateKey = getLocalDateKey(d);
+      const fromHistory = Number(safeHistory[dateKey]);
+      let count = Number.isFinite(fromHistory) && fromHistory > 0 ? Math.round(fromHistory) : 0;
+      if (offset === 0 && dailyStats && dailyStats.date === dateKey) {
+        const legacyToday = Number(dailyStats.count);
+        if (Number.isFinite(legacyToday) && legacyToday > count) {
+          count = Math.round(legacyToday);
+        }
+      }
+      series.push({ dateKey, count, isToday: offset === 0 });
+    }
+    return series;
+  }
+
+  /**
+   * Canonicalizes a tab URL for duplicate detection: keeps query strings intact
+   * (so distinct pages like ?v=1 vs ?v=2 are not merged), strips only #hash
+   * fragments, normalizes host casing/default port, and strips root trailing slash.
+   * Returns '' for system URLs or invalid URLs.
+   * @param {string} url
+   * @returns {string}
+   */
+  function canonicalizeTabUrl(url) {
+    if (typeof url !== 'string' || !url || isSystemUrl(url)) return '';
+    try {
+      const u = new URL(url.trim());
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      const path = u.pathname === '/' ? '' : u.pathname;
+      return `${u.origin}${path}${u.search}`;
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Finds duplicate tabs sharing the same canonical URL (query-preserving, hash-insensitive).
+   * Keeps the highest-priority tab per URL (active > pinned > loaded > lowest index)
+   * and returns IDs of duplicate tabs safe to close.
+   * @param {object[]} tabs
+   * @returns {{ duplicateTabIds: number[], groups: Array<{ url: string, keepId: number, duplicateIds: number[] }> }}
+   */
+  function findDuplicateTabs(tabs) {
+    if (!Array.isArray(tabs) || tabs.length < 2) {
+      return { duplicateTabIds: [], groups: [] };
+    }
+
+    const byUrl = new Map();
+    for (let i = 0; i < tabs.length; i++) {
+      const tab = tabs[i];
+      if (!tab || !Number.isInteger(tab.id)) continue;
+      const canonical = canonicalizeTabUrl(tab.url);
+      if (!canonical) continue;
+      let bucket = byUrl.get(canonical);
+      if (!bucket) {
+        bucket = [];
+        byUrl.set(canonical, bucket);
+      }
+      bucket.push(tab);
+    }
+
+    const duplicateTabIds = [];
+    const groups = [];
+    const scoreTab = (t) =>
+      (t.active ? 8 : 0) +
+      (t.pinned ? 4 : 0) +
+      (t.audible ? 2 : 0) +
+      (!t.discarded ? 1 : 0);
+
+    for (const [url, bucket] of byUrl.entries()) {
+      if (bucket.length < 2) continue;
+      let keep = bucket[0];
+      let keepScore = scoreTab(keep);
+      for (let i = 1; i < bucket.length; i++) {
+        const cand = bucket[i];
+        const candScore = scoreTab(cand);
+        if (
+          candScore > keepScore ||
+          (candScore === keepScore && (cand.index ?? i) < (keep.index ?? 0))
+        ) {
+          keep = cand;
+          keepScore = candScore;
+        }
+      }
+      const dupIds = [];
+      for (let i = 0; i < bucket.length; i++) {
+        const t = bucket[i];
+        if (t.id !== keep.id && !t.active && !t.pinned) {
+          dupIds.push(t.id);
+          duplicateTabIds.push(t.id);
+        }
+      }
+      if (dupIds.length > 0) {
+        groups.push({ url, keepId: keep.id, duplicateIds: dupIds });
+      }
+    }
+
+    return { duplicateTabIds, groups };
+  }
+
+  /**
+   * Parses a single or multi-entry domain string (separated by commas, semicolons,
+   * whitespace, or newlines) into deduplicated valid normalized domains and invalid tokens.
+   * @param {string} rawText
+   * @returns {{ valid: string[], invalid: string[] }}
+   */
+  function parseBatchDomains(rawText) {
+    if (typeof rawText !== 'string') return { valid: [], invalid: [] };
+    const tokens = rawText.split(/[\r\n,;\s]+/).map((s) => s.trim()).filter(Boolean);
+    const seen = new Set();
+    const valid = [];
+    const invalid = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (isValidDomain(token)) {
+        const norm = normalizeDomain(token);
+        if (norm && !seen.has(norm)) {
+          seen.add(norm);
+          valid.push(norm);
+        }
+      } else {
+        invalid.push(token);
+      }
+    }
+    return { valid, invalid };
+  }
+
+  /**
+   * Parses a single or multi-entry URL string (separated by newlines, commas, or whitespace)
+   * into deduplicated valid normalized URLs and invalid tokens.
+   * @param {string} rawText
+   * @returns {{ valid: string[], invalid: string[] }}
+   */
+  function parseBatchUrls(rawText) {
+    if (typeof rawText !== 'string') return { valid: [], invalid: [] };
+    const tokens = rawText.split(/[\r\n,;\s]+/).map((s) => s.trim()).filter(Boolean);
+    const seen = new Set();
+    const valid = [];
+    const invalid = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (isValidUrl(token)) {
+        const norm = normalizeUrl(token);
+        if (norm && !seen.has(norm)) {
+          seen.add(norm);
+          valid.push(norm);
+        }
+      } else {
+        invalid.push(token);
+      }
+    }
+    return { valid, invalid };
+  }
+
+  /**
+   * Creates a versioned, sanitized JSON-serializable settings backup object.
+   * @param {object} settings
+   * @param {string} [appVersion='']
+   * @returns {{ schema: string, schemaVersion: number, appVersion: string, exportedAt: string, settings: object }}
+   */
+  function serializeSettingsBackup(settings, appVersion = '') {
+    return {
+      schema: 'ram-saver-backup',
+      schemaVersion: 1,
+      appVersion: typeof appVersion === 'string' ? appVersion : '',
+      exportedAt: new Date().toISOString(),
+      settings: sanitizeSettings(settings)
+    };
+  }
+
+  /**
+   * Parses and strictly validates an imported JSON settings backup.
+   * Supports both wrapped backup envelopes (`{ schema: 'ram-saver-backup', settings }`)
+   * and plain settings objects. Filters and deduplicates whitelists and enforces sync quotas.
+   * @param {string|object} rawInput
+   * @returns {{ ok: boolean, settings?: object, error?: string }}
+   */
+  function parseSettingsBackup(rawInput) {
+    let parsed = rawInput;
+    if (typeof rawInput === 'string') {
+      try {
+        parsed = JSON.parse(rawInput);
+      } catch {
+        return { ok: false, error: 'invalid_json' };
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'invalid_format' };
+    }
+
+    let sourceSettings = parsed;
+    if (parsed.schema !== undefined || parsed.settings !== undefined) {
+      if (
+        (parsed.schema !== undefined && parsed.schema !== 'ram-saver-backup') ||
+        !parsed.settings ||
+        typeof parsed.settings !== 'object' ||
+        Array.isArray(parsed.settings)
+      ) {
+        return { ok: false, error: 'invalid_format' };
+      }
+      sourceSettings = parsed.settings;
+    }
+
+    const knownKeys = Object.keys(DEFAULT_SETTINGS);
+    const hasAtLeastOneKnownKey = knownKeys.some((k) =>
+      Object.prototype.hasOwnProperty.call(sourceSettings, k)
+    );
+    if (!hasAtLeastOneKnownKey) {
+      return { ok: false, error: 'invalid_format' };
+    }
+
+    const clean = sanitizeSettings(sourceSettings);
+
+    // Normalize, validate, and deduplicate domain & URL whitelists
+    const domainSeen = new Set();
+    const validDomains = [];
+    for (let i = 0; i < clean.whitelist.length; i++) {
+      const entry = clean.whitelist[i];
+      if (!isValidDomain(entry)) continue;
+      const norm = normalizeDomain(entry);
+      if (norm && !domainSeen.has(norm)) {
+        domainSeen.add(norm);
+        validDomains.push(norm);
+      }
+    }
+    clean.whitelist = validDomains;
+
+    const urlSeen = new Set();
+    const validUrls = [];
+    for (let i = 0; i < clean.whitelistUrls.length; i++) {
+      const entry = clean.whitelistUrls[i];
+      if (!isValidUrl(entry)) continue;
+      const norm = normalizeUrl(entry);
+      if (norm && !urlSeen.has(norm)) {
+        urlSeen.add(norm);
+        validUrls.push(norm);
+      }
+    }
+    clean.whitelistUrls = validUrls;
+
+    if (
+      !fitsSyncQuota('whitelist', clean.whitelist) ||
+      !fitsSyncQuota('whitelistUrls', clean.whitelistUrls)
+    ) {
+      return { ok: false, error: 'quota_exceeded' };
+    }
+
+    return { ok: true, settings: clean };
+  }
+
+  /**
    * Returns the specific immunity reason for a tab, or null if not immune.
    * @param {object} tab
    * @param {object} settings
@@ -1339,7 +1647,9 @@
     SYNC_ITEM_QUOTA_BYTES,
     MAX_SNOOZE_MINUTES,
     MAX_DATA_FAVICON_LENGTH,
+    STATS_HISTORY_DAYS,
     SUPPORTED_LANGUAGES,
+    SUPPORTED_THEMES,
     TIMER_PRESETS_MINUTES,
     SNOOZE_PRESETS_MINUTES,
     SYSTEM_URL_PREFIXES,
@@ -1362,6 +1672,14 @@
     isMemoryAboveThreshold,
     getEffectiveThresholdMs,
     getLocalDateKey,
+    updateDailyHistory,
+    buildRecentDailySeries,
+    canonicalizeTabUrl,
+    findDuplicateTabs,
+    parseBatchDomains,
+    parseBatchUrls,
+    serializeSettingsBackup,
+    parseSettingsBackup,
     compileWhitelist,
     findMatchingDomain,
     isDomainWhitelisted,

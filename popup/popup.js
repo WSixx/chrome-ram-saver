@@ -6,10 +6,13 @@ const {
   DEFAULT_SETTINGS,
   RAM_PER_TAB_MB,
   MAX_WHITELIST_ITEMS,
+  SUPPORTED_THEMES,
   normalizeUrl,
   extractHostname,
   fitsSyncQuota,
+  findDuplicateTabs,
   isSystemUrl,
+  isTabInGroup,
   isPaused,
   getRemainingPauseMs,
   calculateMemoryUsage,
@@ -23,6 +26,31 @@ const {
 } = globalThis.RamSaverUtils;
 
 const EXTENSION_ORIGIN = chrome.runtime.getURL('');
+const VALID_GROUP_COLORS = new Set([
+  'grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'
+]);
+
+function applyTheme(theme) {
+  const safeTheme = SUPPORTED_THEMES.includes(theme) ? theme : 'auto';
+  if (safeTheme === 'auto') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.dataset.theme = safeTheme;
+  }
+  try {
+    localStorage.setItem('ramSaverTheme', safeTheme);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+// Synchronous theme hint before first paint (zero flash)
+try {
+  const cachedTheme = localStorage.getItem('ramSaverTheme');
+  if (cachedTheme) applyTheme(cachedTheme);
+} catch {
+  // Ignore storage restrictions
+}
 
 /**
  * Resolves a tab's favicon using Chrome's local MV3 `_favicon` C++/SQLite cache
@@ -61,6 +89,7 @@ const sysRamProgressbar = document.getElementById('sys-ram-progressbar');
 const sysRamBarFill     = document.getElementById('sys-ram-bar-fill');
 const timerSelect       = document.getElementById('timer-select');
 const btnSuspendAll     = document.getElementById('btn-suspend-all');
+const btnSuspendWindow  = document.getElementById('btn-suspend-window');
 const btnSettings       = document.getElementById('btn-settings');
 const btnWlDomain       = document.getElementById('btn-wl-domain');
 const btnWlUrl          = document.getElementById('btn-wl-url');
@@ -72,7 +101,10 @@ const tabsManagerCard   = document.getElementById('tabs-manager-card');
 const tabsManagerHeader = document.getElementById('tabs-manager-header');
 const tabsCountBadge    = document.getElementById('tabs-count-badge');
 const tabSearchInput    = document.getElementById('tab-search-input');
+const btnCloseDuplicates = document.getElementById('btn-close-duplicates');
+const duplicatesCountLabel = document.getElementById('duplicates-count-label');
 const btnWakeAll        = document.getElementById('btn-wake-all');
+const tabGroupsBar      = document.getElementById('tab-groups-bar');
 const tabFilterPills    = document.getElementById('tab-filter-pills');
 const tabsList          = document.getElementById('tabs-list');
 const tabsEmpty         = document.getElementById('tabs-empty');
@@ -96,9 +128,11 @@ let _currentTab = null;
 let _currentHostname = '';
 let _currentNormalizedUrl = '';
 let _rawWindowTabs = [];
+let _windowGroups = new Map();
 let _windowTabs = [];
 let _filterQuery = '';
 let _statusFilter = 'all';
+let _groupFilterId = null;
 let _isCollapsed = false;
 let _tabsRendered = false;
 
@@ -199,6 +233,7 @@ function updateStatusUI(enabled, pausedUntil = _pausedUntil) {
   }
 
   btnSuspendAll.disabled = !enabled;
+  if (btnSuspendWindow) btnSuspendWindow.disabled = !enabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,6 +345,122 @@ function renderCurrentTabRow(activeTab, exemptData) {
 // ---------------------------------------------------------------------------
 // Window Tabs Manager (DocumentFragment + Event Delegation + Zero-alloc Filter)
 // ---------------------------------------------------------------------------
+async function fetchWindowTabGroups(windowId) {
+  const map = new Map();
+  if (!chrome.tabGroups?.query) return map;
+  try {
+    const query = windowId !== undefined ? { windowId } : {};
+    const groups = await chrome.tabGroups.query(query);
+    if (Array.isArray(groups)) {
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        if (typeof g?.id !== 'number') continue;
+        const color = VALID_GROUP_COLORS.has(g.color) ? g.color : 'grey';
+        map.set(g.id, { id: g.id, title: g.title || '', color });
+      }
+    }
+  } catch {
+    // Ignore environments without tabGroups support
+  }
+  return map;
+}
+
+function updateDuplicateButton(tabs) {
+  if (!btnCloseDuplicates) return;
+  const { duplicateTabIds } = findDuplicateTabs(tabs);
+  const count = duplicateTabIds.length;
+  btnCloseDuplicates.classList.toggle('hidden', count === 0);
+  btnCloseDuplicates.disabled = count === 0;
+  if (duplicatesCountLabel) {
+    duplicatesCountLabel.textContent = String(count);
+  }
+  btnCloseDuplicates.title = I18n.t('closeDuplicatesTitle', { count });
+}
+
+function renderTabGroupsBar(tabs) {
+  if (!tabGroupsBar) return;
+  const counts = new Map();
+  const suspendedCounts = new Map();
+  for (let i = 0; i < tabs.length; i++) {
+    const t = tabs[i];
+    if (!isTabInGroup(t)) continue;
+    counts.set(t.groupId, (counts.get(t.groupId) || 0) + 1);
+    if (t.discarded) {
+      suspendedCounts.set(t.groupId, (suspendedCounts.get(t.groupId) || 0) + 1);
+    }
+  }
+
+  if (counts.size === 0) {
+    _groupFilterId = null;
+    tabGroupsBar.replaceChildren();
+    tabGroupsBar.classList.add('hidden');
+    return;
+  }
+
+  if (_groupFilterId !== null && !counts.has(_groupFilterId)) {
+    _groupFilterId = null;
+  }
+
+  const fragment = document.createDocumentFragment();
+  const labelFallback = I18n.t('untitledGroup');
+  const titleSuspendGroup = I18n.t('suspendGroupTitle');
+  const titleWakeGroup = I18n.t('wakeGroupTitle');
+
+  for (const [groupId, total] of counts.entries()) {
+    const info = _windowGroups.get(groupId) || { id: groupId, title: '', color: 'grey' };
+    const name = info.title || labelFallback;
+    const susp = suspendedCounts.get(groupId) || 0;
+
+    const chip = document.createElement('div');
+    chip.className = _groupFilterId === groupId ? 'group-chip active' : 'group-chip';
+    chip.dataset.groupId = String(groupId);
+
+    const filterBtn = document.createElement('button');
+    filterBtn.type = 'button';
+    filterBtn.className = 'group-chip-filter';
+    filterBtn.dataset.groupAction = 'filter';
+    filterBtn.setAttribute('aria-pressed', String(_groupFilterId === groupId));
+    filterBtn.title = name;
+
+    const dot = document.createElement('span');
+    dot.className = `group-chip-dot group-color-${info.color}`;
+
+    const label = document.createElement('span');
+    label.textContent = `${name} (${total})`;
+
+    filterBtn.appendChild(dot);
+    filterBtn.appendChild(label);
+    chip.appendChild(filterBtn);
+
+    if (total > susp) {
+      const suspBtn = document.createElement('button');
+      suspBtn.type = 'button';
+      suspBtn.className = 'group-chip-btn';
+      suspBtn.dataset.groupAction = 'suspend';
+      suspBtn.title = titleSuspendGroup;
+      suspBtn.setAttribute('aria-label', `${titleSuspendGroup}: ${name}`);
+      suspBtn.textContent = '💤';
+      chip.appendChild(suspBtn);
+    }
+
+    if (susp > 0) {
+      const wakeBtn = document.createElement('button');
+      wakeBtn.type = 'button';
+      wakeBtn.className = 'group-chip-btn';
+      wakeBtn.dataset.groupAction = 'wake';
+      wakeBtn.title = titleWakeGroup;
+      wakeBtn.setAttribute('aria-label', `${titleWakeGroup}: ${name}`);
+      wakeBtn.textContent = '🔄';
+      chip.appendChild(wakeBtn);
+    }
+
+    fragment.appendChild(chip);
+  }
+
+  tabGroupsBar.replaceChildren(fragment);
+  tabGroupsBar.classList.remove('hidden');
+}
+
 function updateTabsCountBadge(tabs) {
   let suspendedCount = 0;
   for (let i = 0; i < tabs.length; i++) {
@@ -322,6 +473,7 @@ function updateTabsCountBadge(tabs) {
     btnWakeAll.classList.toggle('hidden', suspendedCount === 0);
     btnWakeAll.disabled = suspendedCount === 0;
   }
+  updateDuplicateButton(tabs);
 }
 
 function getImmunityReasonLabel(reason) {
@@ -409,6 +561,7 @@ function buildWindowTabsDOM(tabs, sessionData) {
     let item;
     let fav;
     let titleEl;
+    let groupBadgeEl;
     let domainEl;
     let cd;
     let pill;
@@ -421,7 +574,9 @@ function buildWindowTabsDOM(tabs, sessionData) {
       fav = info.firstElementChild;
       const textWrap = fav.nextElementSibling;
       titleEl = textWrap.firstElementChild;
-      domainEl = titleEl.nextElementSibling;
+      const subRow = titleEl.nextElementSibling;
+      groupBadgeEl = subRow.firstElementChild;
+      domainEl = groupBadgeEl.nextElementSibling;
       const meta = info.nextElementSibling;
       cd = meta.firstElementChild;
       pill = cd.nextElementSibling;
@@ -440,10 +595,16 @@ function buildWindowTabsDOM(tabs, sessionData) {
       textWrap.className = 'tab-text-wrap';
       titleEl = document.createElement('span');
       titleEl.className = 'tab-title';
+      const subRow = document.createElement('div');
+      subRow.className = 'tab-sub-row';
+      groupBadgeEl = document.createElement('span');
+      groupBadgeEl.className = 'tab-group-badge hidden';
       domainEl = document.createElement('span');
       domainEl.className = 'tab-domain';
+      subRow.appendChild(groupBadgeEl);
+      subRow.appendChild(domainEl);
       textWrap.appendChild(titleEl);
-      textWrap.appendChild(domainEl);
+      textWrap.appendChild(subRow);
       info.appendChild(fav);
       info.appendChild(textWrap);
       item.appendChild(info);
@@ -461,6 +622,9 @@ function buildWindowTabsDOM(tabs, sessionData) {
       item.appendChild(meta);
     }
 
+    const groupInfo = isTabInGroup(tab) ? _windowGroups.get(tab.groupId) : null;
+    const groupName = groupInfo ? (groupInfo.title || I18n.t('untitledGroup')) : '';
+
     if (tab.active) item.className = 'tab-item active-tab';
     item.dataset.tabId = String(tab.id);
     item.dataset.discarded = tab.discarded ? 'true' : 'false';
@@ -468,6 +632,11 @@ function buildWindowTabsDOM(tabs, sessionData) {
     fav.src = getLocalFaviconUrl(tab);
     titleEl.textContent = displayTitle;
     titleEl.title = titleText;
+    if (groupInfo) {
+      groupBadgeEl.className = `tab-group-badge group-color-${groupInfo.color}`;
+      groupBadgeEl.textContent = groupName;
+      groupBadgeEl.title = groupName;
+    }
     domainEl.textContent = domainSuffix ? `${hostname}${domainSuffix}` : hostname;
 
     if (countdownText) {
@@ -499,12 +668,14 @@ function buildWindowTabsDOM(tabs, sessionData) {
     _windowTabs[i] = {
       el: item,
       category: statusCategory,
+      groupId: isTabInGroup(tab) ? tab.groupId : -1,
       isLoaded: !tab.discarded,
       hidden: false,
-      searchText: `${titleText}\n${hostname}\n${urlText}`.toLowerCase()
+      searchText: `${titleText}\n${hostname}\n${urlText}\n${groupName}`.toLowerCase()
     };
   }
 
+  renderTabGroupsBar(tabs);
   tabsList.replaceChildren(fragment);
   _tabsRendered = true;
   applyTabsFilter();
@@ -525,8 +696,9 @@ function applyTabsFilter() {
     } else if (_statusFilter === 'immune') {
       matchesStatus = entry.category === 'immune';
     }
+    const matchesGroup = _groupFilterId === null || entry.groupId === _groupFilterId;
     const matchesText = !q || entry.searchText.includes(q);
-    const shouldHide = !(matchesStatus && matchesText);
+    const shouldHide = !(matchesStatus && matchesGroup && matchesText);
     if (entry.hidden !== shouldHide) {
       entry.hidden = shouldHide;
       entry.el.classList.toggle('hidden', shouldHide);
@@ -582,9 +754,11 @@ async function refreshTabState({ reloadSettings = false, reloadStats = false } =
     updateTabsCountBadge(windowTabs);
 
     const sessionKeys = buildSessionKeys(windowTabs, activeTab);
-    const sessionData = sessionKeys.length > 0
-      ? await chrome.storage.session.get(sessionKeys)
-      : {};
+    const [sessionData, groupsMap] = await Promise.all([
+      sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+      !_isCollapsed ? fetchWindowTabGroups(windowTabs[0]?.windowId) : Promise.resolve(_windowGroups)
+    ]);
+    _windowGroups = groupsMap;
 
     renderCurrentTabRow(activeTab, sessionData);
 
@@ -661,6 +835,57 @@ tabFilterPills?.addEventListener('click', (e) => {
     btn.setAttribute('aria-pressed', String(isActive));
   });
   applyTabsFilter();
+});
+
+// Tab Groups quick bar (filter / suspend group / wake group)
+tabGroupsBar?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-group-action]');
+  if (!btn) return;
+  const chip = btn.closest('.group-chip');
+  const groupId = Number(chip?.dataset.groupId);
+  if (!Number.isInteger(groupId) || groupId < 0) return;
+
+  const action = btn.dataset.groupAction;
+  if (action === 'filter') {
+    _groupFilterId = _groupFilterId === groupId ? null : groupId;
+    renderTabGroupsBar(_rawWindowTabs);
+    applyTabsFilter();
+  } else if (action === 'suspend') {
+    btn.disabled = true;
+    chrome.runtime.sendMessage({ action: 'suspendGroupTabs', groupId }, async (response) => {
+      const count = !chrome.runtime.lastError ? (response?.suspended ?? 0) : 0;
+      if (count === 0) {
+        showToast(I18n.t('toastNoEligibleTabs'));
+      } else if (count === 1) {
+        showToast(I18n.t('toastOneTabSuspended'));
+      } else {
+        showToast(I18n.t('toastManyTabsSuspended', { count }));
+      }
+      await refreshTabState({ reloadStats: true });
+    });
+  } else if (action === 'wake') {
+    btn.disabled = true;
+    chrome.runtime.sendMessage({ action: 'wakeGroupTabs', groupId }, async (response) => {
+      const woken = !chrome.runtime.lastError ? (response?.woken ?? 0) : 0;
+      if (woken > 0) {
+        showToast(I18n.t(woken === 1 ? 'toastOneTabWoken' : 'toastManyTabsWoken', { count: woken }));
+      }
+      await refreshTabState({ reloadStats: true });
+    });
+  }
+});
+
+// Close duplicate tabs in current window
+btnCloseDuplicates?.addEventListener('click', () => {
+  btnCloseDuplicates.disabled = true;
+  const currentWindowId = _rawWindowTabs[0]?.windowId;
+  chrome.runtime.sendMessage({ action: 'closeDuplicateTabs', windowId: currentWindowId }, async (response) => {
+    const closed = !chrome.runtime.lastError ? (response?.closed ?? 0) : 0;
+    if (closed > 0) {
+      showToast(I18n.t(closed === 1 ? 'toastOneDuplicateClosed' : 'toastManyDuplicatesClosed', { count: closed }));
+    }
+    await refreshTabState({ reloadStats: true });
+  });
 });
 
 // Wake all suspended tabs in current window (in background, keeping popup open)
@@ -845,6 +1070,26 @@ btnSuspendAll.addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Suspend This Window Only
+// ---------------------------------------------------------------------------
+btnSuspendWindow?.addEventListener('click', () => {
+  btnSuspendWindow.disabled = true;
+  const currentWindowId = _rawWindowTabs[0]?.windowId;
+  chrome.runtime.sendMessage({ action: 'suspendWindowTabs', windowId: currentWindowId }, async (response) => {
+    const count = !chrome.runtime.lastError ? (response?.suspended ?? 0) : 0;
+    if (count === 0) {
+      showToast(I18n.t('toastNoEligibleTabs'));
+    } else if (count === 1) {
+      showToast(I18n.t('toastOneTabSuspended'));
+    } else {
+      showToast(I18n.t('toastManyTabsSuspended', { count }));
+    }
+    await refreshTabState({ reloadStats: true });
+    btnSuspendWindow.disabled = !globalToggle.checked;
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 btnSettings.addEventListener('click', () => {
@@ -880,9 +1125,11 @@ async function toggleTabsManager() {
       ? _rawWindowTabs
       : await chrome.tabs.query({ currentWindow: true });
     const sessionKeys = buildSessionKeys(tabs, null);
-    const sessionData = sessionKeys.length > 0
-      ? await chrome.storage.session.get(sessionKeys)
-      : {};
+    const [sessionData, groupsMap] = await Promise.all([
+      sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+      fetchWindowTabGroups(tabs[0]?.windowId)
+    ]);
+    _windowGroups = groupsMap;
     buildWindowTabsDOM(tabs, sessionData);
   }
 }
@@ -946,6 +1193,7 @@ function setupLiveListeners() {
       }
       _settings = sanitizeSettings(merged);
       _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
+      applyTheme(_settings.theme);
       globalToggle.checked = _settings.enabled;
       syncTimerSelectValue(_settings.thresholdMinutes);
       updateStatusUI(_settings.enabled, _pausedUntil);
@@ -1009,6 +1257,7 @@ async function init() {
   ]);
 
   _settings = sanitizeSettings(settings);
+  applyTheme(_settings.theme);
   _compiledWhitelist = compileWhitelist(_settings.whitelist, _settings.whitelistUrls);
   _pausedUntil = typeof localState.pausedUntil === 'number' ? localState.pausedUntil : 0;
   _rawWindowTabs = windowTabs;
@@ -1025,11 +1274,13 @@ async function init() {
   const activeTab = windowTabs.find((t) => t.active) || null;
   const sessionKeys = buildSessionKeys(windowTabs, activeTab);
 
-  // Phase 2: Parallel load of locale JSON + session timestamps/exemptions
-  const [, sessionData] = await Promise.all([
+  // Phase 2: Parallel load of locale JSON + session timestamps/exemptions + tab groups
+  const [, sessionData, groupsMap] = await Promise.all([
     I18n.init(_settings.userLanguage),
-    sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({})
+    sessionKeys.length > 0 ? chrome.storage.session.get(sessionKeys) : Promise.resolve({}),
+    !_isCollapsed ? fetchWindowTabGroups(windowTabs[0]?.windowId) : Promise.resolve(new Map())
   ]);
+  _windowGroups = groupsMap;
 
   I18n.apply();
   applySelectI18n(timerSelect);

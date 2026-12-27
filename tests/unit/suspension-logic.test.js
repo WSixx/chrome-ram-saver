@@ -13,6 +13,8 @@ const {
   getTabImmunityReason,
   getTabRemainingMs,
   getLocalDateKey,
+  updateDailyHistory,
+  buildRecentDailySeries,
   isTabEligible,
   isTabImmune,
   computeNextCheckDelayMs,
@@ -649,5 +651,32 @@ describe('getTabImmunityReason(), getTabRemainingMs() & getLocalDateKey()', () =
   test('getLocalDateKey() formats local YYYY-MM-DD', () => {
     const key = getLocalDateKey(new Date(2026, 0, 5)); // Jan 5, 2026
     expect(key).toBe('2026-01-05');
+  });
+
+  test('updateDailyHistory() increments counts and prunes to maxDays', () => {
+    let history = {};
+    for (let day = 1; day <= 9; day++) {
+      history = updateDailyHistory(history, `2026-01-0${day}`, day, 7);
+    }
+    expect(Object.keys(history)).toEqual([
+      '2026-01-03', '2026-01-04', '2026-01-05', '2026-01-06',
+      '2026-01-07', '2026-01-08', '2026-01-09',
+    ]);
+    history = updateDailyHistory(history, '2026-01-09', 4, 7);
+    expect(history['2026-01-09']).toBe(13);
+  });
+
+  test('buildRecentDailySeries() returns contiguous 7-day series merging legacy dailyStats', () => {
+    const ref = new Date(2026, 0, 10); // Jan 10, 2026
+    const series = buildRecentDailySeries(
+      { '2026-01-08': 5 },
+      { date: '2026-01-10', count: 3 },
+      7,
+      ref
+    );
+    expect(series).toHaveLength(7);
+    expect(series[0]).toEqual({ dateKey: '2026-01-04', count: 0, isToday: false });
+    expect(series[4]).toEqual({ dateKey: '2026-01-08', count: 5, isToday: false });
+    expect(series[6]).toEqual({ dateKey: '2026-01-10', count: 3, isToday: true });
   });
 });
