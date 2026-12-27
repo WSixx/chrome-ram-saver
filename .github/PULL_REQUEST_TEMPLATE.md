@@ -12,6 +12,7 @@
 ## Checklist
 - [ ] My code follows the code style of this project (`npm run lint` passes)
 - [ ] Unit tests pass locally and in CI (`npm run test:unit`)
+- [ ] Performance regression guards pass locally and in CI (`npm run test:perf`)
 - [ ] If changing extension features or versions, `manifest.json` and `CHANGELOG.md` have been updated
 - [ ] Zero-telemetry guarantee preserved (no remote analytics, tracking, or external server calls)
 
