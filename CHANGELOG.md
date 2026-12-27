@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.12.6](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.5...v1.12.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* harden form detection, domain validation, sync quota, and UI rea… ([7e4933c](https://github.com/WSixx/chrome-ram-saver/commit/7e4933c88af304a9566654e1f6cf6f2795339c4e))
+* harden form detection, domain validation, sync quota, and UI reactivity ([7a40251](https://github.com/WSixx/chrome-ram-saver/commit/7a4025126d3cd994ff8c0fcfb7e29729a173f42c))
+
 ## [1.12.5](https://github.com/WSixx/chrome-ram-saver/compare/v1.12.4...v1.12.5) (2026-12-27)
 
 
