@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.13.3](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.2...v1.13.3) (2026-12-27)
+
+
+### Documentation
+
+* update promotional tile and Chrome Web Store visual assets ([f9b5817](https://github.com/WSixx/chrome-ram-saver/commit/f9b5817c6b261ba01b1975ae4e0bfe6c075a44f8))
+* update promotional tile and Chrome Web Store visual assets ([d14c3bb](https://github.com/WSixx/chrome-ram-saver/commit/d14c3bb985d23d3dcf900ff25d32e3c46539cc90))
+
 ## [1.13.2](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.1...v1.13.2) (2026-12-27)
 
 
