@@ -29,6 +29,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Node.js
+        if: ${{ steps.release.outputs.release_created }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Capture release performance benchmark baseline
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          node scripts/benchmark.js --rounds 3 --tag "$TAG" --save benchmark-baseline.json
+
       - name: Package extension zip & Calculate SHA-256
         if: ${{ steps.release.outputs.release_created }}
         env:
@@ -57,4 +70,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag_name }}
         run: |
-          gh release upload "$TAG" "$ZIP_NAME" "$CHECKSUM_FILE" --clobber
+          gh release upload "$TAG" "$ZIP_NAME" "$CHECKSUM_FILE" benchmark-baseline.json --clobber

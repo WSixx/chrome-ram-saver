@@ -50,7 +50,7 @@ jobs:
         run: npm run test:unit
 
   # ---------------------------------------------------------------------------
-  # Performance Regression Gate: Benchmarks & IPC/CPU Budgets
+  # Performance Regression Gate: Benchmarks & Latest Release Comparison
   # ---------------------------------------------------------------------------
   perf:
     name: Performance Benchmarks & Regression Guards
@@ -58,6 +58,7 @@ jobs:
     needs: test
     permissions:
       contents: read
+      pull-requests: write
 
     steps:
       - name: Checkout repository
@@ -84,14 +85,57 @@ jobs:
       - name: Enforce Performance Regression Guards
         run: npm run test:perf
 
-      - name: Run Benchmark Suite & Publish Summary
+      - name: Fetch latest release benchmark baseline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          {
-            echo "## Performance Benchmark Results"
-            echo '```text'
-            npm run bench
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          if gh release download --pattern benchmark-baseline.json --output "$RUNNER_TEMP/release-baseline.json" --clobber 2>/dev/null; then
+            echo "BASELINE_PATH=$RUNNER_TEMP/release-baseline.json" >> "$GITHUB_ENV"
+            echo "BASELINE_SOURCE=latest GitHub Release asset" >> "$GITHUB_ENV"
+            echo "Loaded benchmark baseline from latest GitHub Release."
+          else
+            echo "BASELINE_PATH=benchmarks/baseline.json" >> "$GITHUB_ENV"
+            echo "BASELINE_SOURCE=repository fallback baseline" >> "$GITHUB_ENV"
+            echo "No release benchmark asset found yet; falling back to benchmarks/baseline.json."
+          fi
+
+      - name: Compare Benchmarks Against Latest Release
+        run: |
+          node scripts/compare-benchmarks.js \
+            --baseline "$BASELINE_PATH" \
+            --baseline-source "$BASELINE_SOURCE" \
+            --rounds 3 \
+            --markdown "$RUNNER_TEMP/perf-report.md" \
+            --fail-on-regression
+
+      - name: Publish Benchmark Comparison Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/perf-report.md" ]; then
+            cat "$RUNNER_TEMP/perf-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Post or Update PR Performance Comment
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/perf-report.md" ]; then
+            exit 0
+          fi
+          EXISTING_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --paginate \
+            --jq '.[] | select(.body | contains("<!-- ram-saver-perf-report -->")) | .id' | head -n 1)
+          if [ -n "$EXISTING_ID" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
+              -F body=@"$RUNNER_TEMP/perf-report.md" >/dev/null
+            echo "Updated existing performance comment #${EXISTING_ID}."
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/perf-report.md"
+            echo "Created new performance comparison comment on PR #${PR_NUMBER}."
+          fi
 
   # ---------------------------------------------------------------------------
   # End-to-End Pipeline: Playwright with Chromium Extension Loaded

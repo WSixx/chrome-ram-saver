@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "version": "1.12.6",
+  "tag": "v1.12.6",
+  "commit": "",
+  "nodeVersion": "v26.13.1",
+  "platform": "win32-x64",
+  "rounds": 3,
+  "capturedAt": "2026-12-27T14:50:58.240Z",
+  "metrics": {
+    "shared": {
+      "extractHost": {
+        "name": "extractHostname (50k)",
+        "iterations": 50000,
+        "elapsedMs": 7.25,
+        "opsPerSec": 6898074,
+        "sink": 50000
+      },
+      "normalize": {
+        "name": "normalizeUrl (50k)",
+        "iterations": 50000,
+        "elapsedMs": 7.62,
+        "opsPerSec": 6565126,
+        "sink": 50000
+      },
+      "domainMatch": {
+        "name": "findMatchingDomain compiled (100k)",
+        "iterations": 100000,
+        "elapsedMs": 30.19,
+        "opsPerSec": 3311938,
+        "sink": 35000
+      },
+      "urlMatch": {
+        "name": "findMatchingUrl compiled (100k)",
+        "iterations": 100000,
+        "elapsedMs": 28.73,
+        "opsPerSec": 3481143,
+        "sink": 0
+      },
+      "eligible": {
+        "name": "isTabEligible compiled (100k)",
+        "iterations": 100000,
+        "elapsedMs": 58.66,
+        "opsPerSec": 1704800,
+        "sink": 18665
+      },
+      "alarmDelay": {
+        "name": "computeNextCheckDelayMs (300 tabs x 1000)",
+        "iterations": 1000,
+        "elapsedMs": 118.09,
+        "opsPerSec": 8468,
+        "sink": 1000
+      }
+    },
+    "serviceWorker": {
+      "startupLazyLoad100Tabs": {
+        "elapsedMs": 0.48,
+        "discarded": 94,
+        "executeScriptCalls": 0
+      },
+      "warmAlarm5Cycles250Tabs": {
+        "elapsedMs": 0.99,
+        "sessionGetCalls": 1,
+        "tabsQueryCalls": 7,
+        "localGetCalls": 2
+      },
+      "burstTabCreation30Tabs": {
+        "elapsedMs": 124.1,
+        "sessionGetCalls": 1,
+        "sessionSetCalls": 1,
+        "tabsQueryCalls": 2,
+        "discarded": 110
+      }
+    },
+    "i18n": {
+      "iterations": 100,
+      "elapsedMs": 0.26,
+      "fetchCalls": 0
+    }
+  }
+}
