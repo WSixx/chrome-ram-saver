@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.13.2](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.1...v1.13.2) (2026-12-27)
+
+
+### Documentation
+
+* document new features, backup security, and technical improvements ([7947e67](https://github.com/WSixx/chrome-ram-saver/commit/7947e67cf9f6703e58b4bec348bc7d2145a14072))
+
 ## [1.13.1](https://github.com/WSixx/chrome-ram-saver/compare/v1.13.0...v1.13.1) (2026-12-27)
 
 
