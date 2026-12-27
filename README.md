@@ -2,7 +2,7 @@
 
 > An open source Chrome extension that saves RAM by automatically suspending inactive tabs.
 
-[Website](https://wsixx.github.io/chrome-ram-saver/) · [Privacy Policy](https://wsixx.github.io/chrome-ram-saver/privacy.html) · [Latest Release](https://github.com/WSixx/chrome-ram-saver/releases/latest)
+[Chrome Web Store](https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko) · [Website](https://wsixx.github.io/chrome-ram-saver/) · [Privacy Policy](https://wsixx.github.io/chrome-ram-saver/privacy.html) · [Latest Release](https://github.com/WSixx/chrome-ram-saver/releases/latest)
 
 [![CI](https://github.com/WSixx/chrome-ram-saver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/WSixx/chrome-ram-saver/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/v/release/WSixx/chrome-ram-saver?color=2ea44f&logo=github)](https://github.com/WSixx/chrome-ram-saver/releases)

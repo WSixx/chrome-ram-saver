@@ -30,7 +30,7 @@
       <button type="button" data-lang="pt_BR" data-site-i18n-title="lang.pt_BR" title="Português (Brasil)">PT</button>
       <button type="button" data-lang="es" data-site-i18n-title="lang.es" title="Español">ES</button>
     </div>
-    <a class="button bar-cta" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+    <a class="button bar-cta" href="https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko" target="_blank" rel="noopener noreferrer" data-site-i18n="cta.download">Add to Chrome</a>
   </header>
 
   <main>
@@ -41,7 +41,7 @@
           <div class="hero-copy">
             <p class="lead" data-rise data-site-i18n="hero.lead">RAM Saver discards background tabs with Chrome’s own chrome.tabs.discard() once they have been idle for the time you choose. Each suspended tab frees about 60 MB, and it stays in your tab strip until you click it.</p>
             <div class="hero-actions" data-rise>
-              <a class="button" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+              <a class="button" href="https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko" target="_blank" rel="noopener noreferrer" data-site-i18n="cta.download">Add to Chrome</a>
               <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver" data-site-i18n="cta.source">Read the source</a>
             </div>
           </div>
@@ -219,14 +219,15 @@
     <section id="install" class="chapter" aria-labelledby="install-title">
       <div class="wrap grid">
         <div class="install-text">
-          <h2 id="install-title" class="head" data-reveal data-site-i18n="install.title">Install from a release</h2>
-          <p class="lead" data-reveal data-site-i18n="install.lead">Download the zip from the latest release, unzip it and load it as an unpacked extension.</p>
+          <h2 id="install-title" class="head" data-reveal data-site-i18n="install.title">Install in one click</h2>
+          <p class="lead" data-reveal data-site-i18n="install.lead">Get RAM Saver from the Chrome Web Store with automatic updates, or load a signed release zip yourself.</p>
           <div class="hero-actions" data-reveal>
-            <a class="button" href="https://github.com/WSixx/chrome-ram-saver/releases/latest" data-site-i18n="cta.download">Download the .zip</a>
+            <a class="button" href="https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko" target="_blank" rel="noopener noreferrer" data-site-i18n="cta.download">Add to Chrome</a>
             <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/releases" data-site-i18n="install.releases">All releases</a>
           </div>
         </div>
         <div class="install-steps">
+          <p class="caption install-manual" data-reveal data-site-i18n="install.manual">Or install manually from a release</p>
           <ol class="steps">
             <li data-reveal data-site-i18n="install.i1">Download ram-saver-vX.Y.Z.zip from the latest release and unzip it.</li>
             <li data-reveal data-site-i18n="install.i2">Open chrome://extensions and turn on Developer mode.</li>
@@ -240,15 +241,24 @@
 
   <footer class="foot">
     <div class="wrap">
-      <p class="foot-name" id="foot-name" aria-hidden="true">RAM Saver</p>
-      <div class="foot-row">
+      <div class="foot-top">
+        <div class="foot-brand">
+          <a class="brand" href="./" data-site-i18n-aria-label="brand.aria" aria-label="RAM Saver, home">
+            <img src="assets/icon48.png" width="28" height="28" alt="">
+            <span>RAM Saver</span>
+          </a>
+          <p class="foot-tagline" data-site-i18n="footer.tagline">Open source tab suspension for Chrome. 100% local, zero telemetry.</p>
+        </div>
         <nav class="foot-links" data-site-i18n-aria-label="nav.aria" aria-label="Main">
+          <a class="link-plain" href="https://chromewebstore.google.com/detail/ram-saver/fjanjppngijeihokglnnhojmmkgojkko" target="_blank" rel="noopener noreferrer" data-site-i18n="footer.store">Chrome Web Store</a>
           <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver" data-site-i18n="footer.repo">Repository</a>
           <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/releases" data-site-i18n="footer.releases">Releases</a>
           <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/blob/main/CHANGELOG.md" data-site-i18n="footer.changelog">Changelog</a>
           <a class="link-plain" href="privacy.html" data-site-i18n="footer.privacy">Privacy policy</a>
           <a class="link-plain" href="https://github.com/WSixx/chrome-ram-saver/blob/main/LICENSE" data-site-i18n="footer.license">MIT license</a>
         </nav>
+      </div>
+      <div class="foot-bottom">
         <p class="foot-legal" data-site-i18n="footer.legal">RAM Saver is not affiliated with Google. Chrome is a trademark of Google LLC.</p>
       </div>
     </div>
