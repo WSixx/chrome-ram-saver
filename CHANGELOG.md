@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.17.1](https://github.com/WSixx/chrome-ram-saver/compare/v1.17.0...v1.17.1) (2026-12-28)
+
+
+### Dependencies & Maintenance
+
+* **pages:** add Google Search Console verification meta tag ([38d883c](https://github.com/WSixx/chrome-ram-saver/commit/38d883c0f9de86788c9ac5e6bb3f83c330eb0a71))
+* **pages:** add Google Search Console verification meta tag ([ee05ae9](https://github.com/WSixx/chrome-ram-saver/commit/ee05ae92191654f40345e3fca440a87abf3d7f4c))
+
 ## [1.17.0](https://github.com/WSixx/chrome-ram-saver/compare/v1.16.0...v1.17.0) (2026-12-27)
 
 
